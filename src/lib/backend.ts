@@ -112,8 +112,7 @@ export const backend = {
   },
   async openPath(path: string): Promise<void> {
     if (!isTauri) return;
-    const { openPath } = await import("@tauri-apps/plugin-opener");
-    await openPath(path);
+    await invoke("open_path", { path });
   },
   async reveal(path: string): Promise<void> {
     if (!isTauri) return;

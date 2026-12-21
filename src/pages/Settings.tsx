@@ -281,9 +281,9 @@ function AppSettings() {
       <div className="card">
         <div className="card-head"><h2>Data a zálohy</h2></div>
         <div className="card-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
-          <Setting title="Datová složka" desc={<span className="selectable">{local.dataDir}</span>}><Button sm onClick={() => local.dataDir && backend.openPath(local.dataDir)}>Otevřít</Button></Setting>
+          <Setting title="Datová složka" desc={<span className="selectable">{local.dataDir}</span>}><Button sm onClick={() => run("open", async () => local.dataDir && backend.openPath(local.dataDir))}>Otevřít</Button></Setting>
           <Setting title="Denní zálohy" desc="Při prvním spuštění každý den se uloží kopie dat do .freekturoid/zalohy.">
-            <Button sm onClick={() => local.dataDir && backend.openPath(join(local.dataDir, ".freekturoid"))}>Zobrazit</Button>
+            <Button sm onClick={() => run("open", async () => local.dataDir && backend.openPath(join(local.dataDir, ".freekturoid")))}>Zobrazit</Button>
           </Setting>
           <Setting title="Export všech dat" desc="Jeden soubor JSON se vším, co appka eviduje.">
             <Button sm icon="download" onClick={() => run("export", async () => {

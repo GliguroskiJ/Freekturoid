@@ -119,7 +119,7 @@ function ExpenseModal({ expense, onClose }: { expense: Expense; onClose: () => v
         <div className="label">Přílohy</div>
         {e.attachments.map((a) => (
           <div key={a} className="row">
-            <Icon name="file" size={14} /><button className="link grow ellipsis" style={{ textAlign: "left" }} onClick={() => backend.openPath(a)}>{basename(a)}</button>
+            <Icon name="file" size={14} /><button className="link grow ellipsis" style={{ textAlign: "left" }} onClick={() => run("open", () => backend.openPath(a))}>{basename(a)}</button>
             <Button variant="ghost" sm iconOnly icon="x" onClick={() => setE((p) => ({ ...p, attachments: p.attachments.filter((x) => x !== a) }))} />
           </div>
         ))}

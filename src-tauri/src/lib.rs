@@ -147,6 +147,31 @@ fn fs_list(path: String, depth: Option<u32>) -> Vec<Entry> {
 
 // ---------- text z PDF (import historie) ----------
 
+/// Přípony, které appka smí otevřít ve výchozím programu (doklady a přílohy, nic spustitelného).
+const OPENABLE: [&str; 9] = ["pdf", "jpg", "jpeg", "png", "heic", "isdoc", "xml", "csv", "json"];
+
+fn check_openable(path: &Path) -> R<()> {
+    let meta = fs::metadata(path).map_err(|_| format!("Soubor nebo složka už tu není: {}", path.display()))?;
+    let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+    // .app je na macOS složka, ale otevřením by se spustila
+    let ok = if meta.is_dir() { ext != "app" } else { OPENABLE.contains(&ext.as_str()) };
+    if ok {
+        Ok(())
+    } else {
+        Err("Tenhle typ souboru appka neotevírá.".into())
+    }
+}
+
+/// Otevře doklad ve výchozím programu nebo složku ve Finderu či Průzkumníku.
+/// Vlastní příkaz místo `opener|open_path`: hlavní složku si uživatel volí až za běhu,
+/// takže ji nejde předem zapsat do oprávnění pluginu.
+#[tauri::command]
+async fn open_path(app: tauri::AppHandle, path: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    check_openable(Path::new(&path))?;
+    app.opener().open_path(path, None::<&str>).map_err(e)
+}
+
 #[tauri::command]
 async fn pdf_text(path: String) -> R<String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -396,6 +421,7 @@ pub fn run() {
             fs_list,
             http_request,
             pdf_text,
+            open_path,
             imap_fetch,
             send_email,
             updater::update_check,
@@ -403,4 +429,26 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("Freekturoid se nepodařilo spustit");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn otevirani_dokladu_a_slozek() {
+        let dir = std::env::temp_dir().join(format!("freekturoid-test-{}", std::process::id()));
+        fs::create_dir_all(dir.join(".freekturoid")).unwrap();
+        fs::create_dir_all(dir.join("Neco.app")).unwrap();
+        for f in ["(1) Faktura č. 1.PDF", "skript.sh"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        assert!(check_openable(&dir).is_ok());
+        assert!(check_openable(&dir.join(".freekturoid")).is_ok());
+        assert!(check_openable(&dir.join("(1) Faktura č. 1.PDF")).is_ok());
+        assert!(check_openable(&dir.join("skript.sh")).is_err());
+        assert!(check_openable(&dir.join("Neco.app")).is_err());
+        assert!(check_openable(&dir.join("neni.pdf")).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

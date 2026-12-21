@@ -36,7 +36,7 @@ export default function Folder() {
           <b>Hlavní složka</b>
           <div className="muted small selectable ellipsis">{dir}</div>
         </div>
-        <Button icon="eye" onClick={() => backend.openPath(dir)}>Otevřít</Button>
+        <Button icon="eye" onClick={() => run("open", () => backend.openPath(dir))}>Otevřít</Button>
         <Button onClick={async () => { const d = await backend.pickFolder("Vyber hlavní složku"); if (d && d !== dir) { const had = await setDataDir(d); toast(had ? "Načtena data z vybrané složky" : "Složka změněna"); } }}>Změnit</Button>
       </div>
       <div className="muted small">
@@ -53,7 +53,7 @@ export default function Folder() {
             <thead><tr><th>Rok</th><th className="right">Dokladů</th><th className="right">Z toho načteno z PDF</th><th className="right">Fakturováno</th><th style={{ width: 110 }} /></tr></thead>
             <tbody>{perYear.map((p) => (
               <tr key={p.y}><td className="strong">{p.y}</td><td className="right num">{p.count}</td><td className="right num muted">{p.imported}</td><td className="right num strong">{money(p.total, "CZK", { whole: true })}</td>
-                <td className="right"><Button sm onClick={() => backend.openPath(join(dir, String(p.y)))}>Otevřít složku</Button></td></tr>
+                <td className="right"><Button sm onClick={() => run("open", () => backend.openPath(join(dir, String(p.y))))}>Otevřít složku</Button></td></tr>
             ))}</tbody>
           </table>
         )}

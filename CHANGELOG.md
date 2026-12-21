@@ -3,6 +3,12 @@
 Sekce verze se při vydání zkopíruje do poznámek na GitHubu a appka ji ukáže v okně aktualizace.
 Jedna odrážka = jedna změna, psáno pro uživatele.
 
+## 0.2.1
+
+- Celková částka v editoru faktury a oznámení jsou v tmavém režimu tmavé.
+- Opravené otevírání PDF, příloh a složek, které dřív skončilo chybou „not allowed by ACL“.
+- Ikona appky má na macOS 26 a novějším světlé nebo tmavé pozadí podle nastavení systému.
+
 ## 0.2.0
 
 - Při zakládání faktury vidíš vpravo živý náhled dokladu, který se mění, jak píšeš. Dá se skrýt tlačítkem Náhled.

@@ -53,7 +53,7 @@ export default function InvoiceDetail({ id }: { id: string }) {
         {inv.imported ? (
           <div className="card">
             <Empty icon="file" title="Doklad načtený z PDF" text="Tahle faktura vznikla mimo Freekturoid. Appka z ní eviduje částku, data a odběratele, původní PDF nechává beze změny.">
-              <Button icon="eye" onClick={() => inv.pdfPath && backend.openPath(inv.pdfPath)}>Otevřít původní PDF</Button>
+              <Button icon="eye" onClick={() => run("open", async () => inv.pdfPath && backend.openPath(inv.pdfPath))}>Otevřít původní PDF</Button>
             </Empty>
           </div>
         ) : (

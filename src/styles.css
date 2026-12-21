@@ -253,7 +253,9 @@ table.tbl { width: 100%; border-collapse: collapse; }
 
 .toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 80; }
 .toast { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: 12px; background: var(--ink); color: var(--bg); box-shadow: var(--shadow-pop); max-width: 420px; animation: pop .18s ease-out; font-weight: 520; }
+[data-theme="dark"] .toast { background: #2c2e35; color: var(--ink); border: 1px solid var(--line-strong); }
 .toast.error { background: var(--red); color: #fff; }
+[data-theme="dark"] .toast.error { background: #4a211d; color: #ffd9d4; border-color: #7a352e; }
 .toast.ok svg { color: #7cf2a4; }
 
 .switch { position: relative; width: 36px; height: 21px; border-radius: 21px; background: var(--line-strong); border: 0; padding: 0; flex: none; transition: background .15s; }
@@ -286,6 +288,8 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .lines .input { height: 32px; }
 .sum-row { display: flex; justify-content: space-between; padding: 5px 0; }
 .sum-total { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 16px; margin-top: 10px; border-radius: 12px; background: var(--ink); color: var(--bg); }
+.sum-total:first-child { margin-top: 0; }
+[data-theme="dark"] .sum-total { background: var(--gray-bg); color: var(--ink); }
 .sum-total b { font-family: var(--font-display); font-size: 21px; letter-spacing: -0.02em; }
 .suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-pop); padding: 5px; max-height: 280px; overflow-y: auto; }
 .suggest button { display: flex; flex-direction: column; width: 100%; padding: 7px 10px; border: 0; background: none; text-align: left; border-radius: 8px; }
