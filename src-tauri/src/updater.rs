@@ -292,7 +292,7 @@ fn install(zip: &Path) -> R<()> {
         .find(|p| p.extension().and_then(|x| x.to_str()) == Some("app"))
         .ok_or("V aktualizaci chybí appka.")?;
     let plist = fs::read_to_string(fresh.join("Contents/Info.plist")).unwrap_or_default();
-    if !plist.contains("cz.gliguroski.freekturoid") {
+    if !plist.contains("app.freekturoid.desktop") {
         return Err("Stažený balíček není Freekturoid.".into());
     }
     let _ = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(&fresh).status();

@@ -251,7 +251,7 @@ function AppSettings() {
       <div className="card">
         <div className="card-head"><h2>Aktualizace</h2><span className="badge">verze {version}</span></div>
         <div className="card-body col" style={{ gap: 14 }}>
-          <div className="muted small">Nové verze se berou z GitHubu (GliguroskiJ/Freekturoid). Appka je hledá po spuštění, po probuzení počítače a každý den ve 12:00. Když nějakou najde, ukáže, co je nového, a nainstaluje ji až po tvém souhlasu.</div>
+          <div className="muted small">Nové verze se berou z GitHubu. Appka je hledá po spuštění, po probuzení počítače a každý den ve 12:00. Když nějakou najde, ukáže, co je nového, a nainstaluje ji až po tvém souhlasu.</div>
           <div className="row between">
             <label className="row" style={{ gap: 8 }}><Switch on={local.autoUpdateCheck} onChange={(v) => saveLocal({ autoUpdateCheck: v })} />Hledat aktualizace automaticky</label>
             <Button icon="refresh" disabled={upd.phase !== "idle" || !isTauri} onClick={async () => {

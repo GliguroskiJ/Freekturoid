@@ -2,7 +2,7 @@
 name = "freekturoid"
 version = "0.1.0"
 description = "Freekturoid – fakturace pro OSVČ"
-authors = ["Jovan"]
+authors = ["Freekturoid"]
 edition = "2021"
 
 [lib]
