@@ -6,6 +6,7 @@ import { lineTotal, nextInvoiceNumber, totals, TYPE_LABEL, usesVat } from "../li
 import { aresByIco, aresSearch, cnbRate, type AresSubject } from "../lib/lookup";
 import { pausalState } from "../lib/pausal";
 import { addDays, daysBetween, money, uid } from "../lib/format";
+import { PaperFit } from "../ui/Paper";
 import { Button, Field, Icon, Input, NumInput, Page, Select, Textarea, useAction, useNav, useToast, type Route } from "../ui";
 
 type From = Extract<Route, { page: "invoice-edit" }>["from"];
@@ -27,6 +28,7 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
   const { busy, run } = useAction();
   const [inv, setInv] = useState<Invoice>(() => initial(id, from));
   const [editClient, setEditClient] = useState(false);
+  const [preview, setPreview] = useState(true);
   const vat = usesVat(db);
   const t = totals(inv, vat);
   const set = <K extends keyof Invoice>(k: K, v: Invoice[K]) => setInv((p) => ({ ...p, [k]: v }));
@@ -80,6 +82,9 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
       }
     });
 
+  const previewNumber = inv.number || placeholderNumber;
+  const previewInv = useMemo(() => ({ ...inv, number: previewNumber, vs: inv.vs || previewNumber.replace(/\D/g, "").slice(0, 10) }), [inv, previewNumber]);
+
   const projected = db.pausal.enabled && inv.type !== "proforma" ? pausalState(db, Number(inv.issueDate.slice(0, 4))) : null;
   const addCzk = t.total * inv.exchangeRate;
 
@@ -89,12 +94,13 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
       title={`${isNew ? "Nová" : "Úprava"}: ${TYPE_LABEL[inv.type].toLowerCase()}`}
       actions={
         <>
-          {!issued && <Button onClick={() => persist(false)} disabled={!!busy}>Uložit koncept</Button>}
-          <Button variant="accent" icon="check" onClick={() => persist(true)} disabled={!!busy}>{issued ? "Uložit změny" : "Vystavit"}</Button>
+          <Button variant="ghost" icon="eye" onClick={() => setPreview(!preview)}>{preview ? "Skrýt náhled" : "Náhled"}</Button>
+          {!issued && <Button onClick={() => persist(false)} loading={busy === "draft"} disabled={!!busy}>Uložit koncept</Button>}
+          <Button variant="accent" icon="check" onClick={() => persist(true)} loading={busy === "issue"} disabled={!!busy}>{issued ? "Uložit změny" : "Vystavit"}</Button>
         </>
       }
     >
-      <div className="editor">
+      <div className={`editor ${preview ? "with-preview" : "solo"}`}>
         <div className="col" style={{ gap: 14 }}>
           <div className="card pad col" style={{ gap: 14 }}>
             <div className="row between">
@@ -116,6 +122,29 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
                 ))}
               </div>
             )}
+          </div>
+
+          <div className="card pad col" style={{ gap: 12 }}>
+            <h3>Údaje dokladu</h3>
+            <div className="grid g3">
+            <Field label="Číslo dokladu" hint={!inv.number ? "Přidělí se při vystavení" : undefined}>
+              <Input className="num" value={inv.number} placeholder={placeholderNumber} onChange={(v) => set("number", v.trim())} />
+            </Field>
+            <Field label="Datum vystavení"><Input type="date" value={inv.issueDate} onChange={(v) => v && setInv((p) => ({ ...p, issueDate: v, taxDate: p.taxDate === p.issueDate ? v : p.taxDate, dueDate: addDays(v, Math.max(0, dueDays)) }))} /></Field>
+            {vat && <Field label="Datum zdan. plnění"><Input type="date" value={inv.taxDate} onChange={(v) => v && set("taxDate", v)} /></Field>}
+                          <Field label="Splatnost">
+                <Select value={[0, 7, 10, 14, 21, 30, 45, 60].includes(dueDays) ? dueDays : -1} onChange={(d) => d >= 0 && set("dueDate", addDays(inv.issueDate, d))}
+                  options={[...[0, 7, 10, 14, 21, 30, 45, 60].map((d) => ({ value: d, label: d === 0 ? "Ihned" : `${d} dní` })), { value: -1, label: "Vlastní" }]} />
+              </Field>
+              <Field label="Datum splatnosti"><Input type="date" value={inv.dueDate} onChange={(v) => v && set("dueDate", v)} /></Field>
+                          <Field label="Měna"><Select value={inv.currency} onChange={(v) => set("currency", v)} options={["CZK", "EUR", "USD", "GBP", "PLN", "CHF"].map((c) => ({ value: c, label: c }))} /></Field>
+              <Field label="Úhrada"><Select value={inv.paymentMethod} onChange={(v) => set("paymentMethod", v)} options={[{ value: "bank", label: "Převodem" }, { value: "cash", label: "Hotově" }, { value: "card", label: "Kartou" }]} /></Field>
+            {inv.currency !== "CZK" && <Field label={`Kurz ČNB (1 ${inv.currency} v Kč)`}><NumInput value={inv.exchangeRate} onChange={(n) => set("exchangeRate", n)} /></Field>}
+            {db.bankAccounts.length > 1 && inv.paymentMethod === "bank" && (
+              <Field label="Bankovní účet"><Select value={inv.bankAccountId || ""} onChange={(v) => set("bankAccountId", v)} options={db.bankAccounts.map((a) => ({ value: a.id, label: `${a.name} · ${a.number || a.iban}` }))} /></Field>
+            )}
+            <Field label="Variabilní symbol" hint={!inv.vs ? "Doplní se z čísla dokladu" : undefined}><Input className="num" value={inv.vs} onChange={(v) => set("vs", v.replace(/\D/g, "").slice(0, 10))} /></Field>
+            </div>
           </div>
 
           <div className="card pad col" style={{ gap: 12 }}>
@@ -166,32 +195,6 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
             </div>
             <Field label="Soukromá poznámka" hint="Na faktuře se netiskne."><Textarea rows={1} value={inv.privateNote} onChange={(v) => set("privateNote", v)} /></Field>
           </div>
-        </div>
-
-        <div className="col" style={{ gap: 14, position: "sticky", top: 0 }}>
-          <div className="card pad col" style={{ gap: 12 }}>
-            <Field label="Číslo dokladu" hint={!inv.number ? "Přidělí se při vystavení" : undefined}>
-              <Input className="num" value={inv.number} placeholder={placeholderNumber} onChange={(v) => set("number", v.trim())} />
-            </Field>
-            <Field label="Datum vystavení"><Input type="date" value={inv.issueDate} onChange={(v) => v && setInv((p) => ({ ...p, issueDate: v, taxDate: p.taxDate === p.issueDate ? v : p.taxDate, dueDate: addDays(v, Math.max(0, dueDays)) }))} /></Field>
-            {vat && <Field label="Datum zdan. plnění"><Input type="date" value={inv.taxDate} onChange={(v) => v && set("taxDate", v)} /></Field>}
-            <div className="grid g2" style={{ gap: 8 }}>
-              <Field label="Splatnost">
-                <Select value={[0, 7, 10, 14, 21, 30, 45, 60].includes(dueDays) ? dueDays : -1} onChange={(d) => d >= 0 && set("dueDate", addDays(inv.issueDate, d))}
-                  options={[...[0, 7, 10, 14, 21, 30, 45, 60].map((d) => ({ value: d, label: d === 0 ? "Ihned" : `${d} dní` })), { value: -1, label: "Vlastní" }]} />
-              </Field>
-              <Field label="Datum splatnosti"><Input type="date" value={inv.dueDate} onChange={(v) => v && set("dueDate", v)} /></Field>
-            </div>
-            <div className="grid g2" style={{ gap: 8 }}>
-              <Field label="Měna"><Select value={inv.currency} onChange={(v) => set("currency", v)} options={["CZK", "EUR", "USD", "GBP", "PLN", "CHF"].map((c) => ({ value: c, label: c }))} /></Field>
-              <Field label="Úhrada"><Select value={inv.paymentMethod} onChange={(v) => set("paymentMethod", v)} options={[{ value: "bank", label: "Převodem" }, { value: "cash", label: "Hotově" }, { value: "card", label: "Kartou" }]} /></Field>
-            </div>
-            {inv.currency !== "CZK" && <Field label={`Kurz ČNB (1 ${inv.currency} v Kč)`}><NumInput value={inv.exchangeRate} onChange={(n) => set("exchangeRate", n)} /></Field>}
-            {db.bankAccounts.length > 1 && inv.paymentMethod === "bank" && (
-              <Field label="Bankovní účet"><Select value={inv.bankAccountId || ""} onChange={(v) => set("bankAccountId", v)} options={db.bankAccounts.map((a) => ({ value: a.id, label: `${a.name} · ${a.number || a.iban}` }))} /></Field>
-            )}
-            <Field label="Variabilní symbol" hint={!inv.vs ? "Doplní se z čísla dokladu" : undefined}><Input className="num" value={inv.vs} onChange={(v) => set("vs", v.replace(/\D/g, "").slice(0, 10))} /></Field>
-          </div>
 
           <div className="card pad">
             {vat && (
@@ -215,6 +218,13 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
             )}
           </div>
         </div>
+
+        {preview && (
+          <div className="preview-col">
+            <div className="row between small muted" style={{ marginBottom: 8 }}><span>Náhled dokladu</span><span>Mění se, jak píšeš</span></div>
+            <PaperFit inv={previewInv} />
+          </div>
+        )}
       </div>
     </Page>
   );

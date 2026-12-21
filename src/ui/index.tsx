@@ -49,11 +49,11 @@ export function Icon({ name, size = 16, style }: { name: keyof typeof P | string
 }
 
 // ---------- základní prvky ----------
-type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "accent" | "ghost" | "danger"; sm?: boolean; icon?: string; iconOnly?: boolean };
-export function Button({ variant, sm, icon, iconOnly, children, className = "", ...rest }: BtnProps) {
+type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "accent" | "ghost" | "danger"; sm?: boolean; icon?: string; iconOnly?: boolean; loading?: boolean };
+export function Button({ variant, sm, icon, iconOnly, loading, children, className = "", ...rest }: BtnProps) {
   return (
-    <button {...rest} className={`btn ${variant || ""} ${sm ? "sm" : ""} ${iconOnly ? "icon" : ""} ${className}`}>
-      {icon && <Icon name={icon} size={sm ? 14 : 16} />}
+    <button {...rest} className={`btn ${variant || ""} ${sm ? "sm" : ""} ${iconOnly ? "icon" : ""} ${loading ? "loading" : ""} ${className}`}>
+      {loading ? <span className="spinner" /> : icon && <Icon name={icon} size={sm ? 14 : 16} />}
       {children}
     </button>
   );

@@ -60,7 +60,7 @@ export default function Onboarding() {
             <h2>Kdo fakturuje</h2>
             <div className="row" style={{ alignItems: "flex-end" }}>
               <Field label="IČO" className="grow"><Input value={c.ico} onChange={set("ico")} placeholder="12345678" autoFocus onKeyDown={(e) => e.key === "Enter" && lookup()} /></Field>
-              <Button icon="search" onClick={lookup} disabled={busy === "ares" || c.ico.length < 6}>{busy === "ares" ? "Hledám…" : "Načíst z ARES"}</Button>
+              <Button icon="search" onClick={lookup} loading={busy === "ares"} disabled={busy === "ares" || c.ico.length < 6}>{busy === "ares" ? "Hledám…" : "Načíst z ARES"}</Button>
             </div>
             <Field label="Jméno nebo název"><Input value={c.name} onChange={set("name")} /></Field>
             <Field label="Ulice a číslo"><Input value={c.street} onChange={set("street")} /></Field>

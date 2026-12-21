@@ -29,7 +29,7 @@ export default function Folder() {
   });
 
   return (
-    <Page title="Složka a historie" actions={<Button variant="accent" icon="refresh" disabled={busy === "scan"} onClick={scan}>{progress ? `Čtu PDF ${progress[0]}/${progress[1]}…` : "Načíst faktury ze složky"}</Button>}>
+    <Page title="Složka a historie" actions={<Button variant="accent" icon="refresh" loading={busy === "scan"} disabled={busy === "scan"} onClick={scan}>{progress ? `Čtu PDF ${progress[0]}/${progress[1]}…` : "Načíst faktury ze složky"}</Button>}>
       <div className="card pad row">
         <div className="empty-icon" style={{ margin: 0 }}><Icon name="folder" size={22} /></div>
         <div className="grow">

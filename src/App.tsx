@@ -154,7 +154,7 @@ function Shell() {
 export default function App() {
   const ready = useStore((s) => s.ready);
   useEffect(() => { init(); }, []);
-  if (!ready) return null;
+  if (!ready) return <div className="splash"><div className="brand-mark">F</div></div>;
   return (
     <ToastHost>
       <Shell />

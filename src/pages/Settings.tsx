@@ -42,7 +42,7 @@ function Company() {
         <div className="card-body col" style={{ gap: 14 }}>
           <div className="row" style={{ alignItems: "flex-end" }}>
             <Field label="IČO" className="grow"><Input value={c.ico} onChange={set("ico")} /></Field>
-            <Button icon="search" disabled={busy === "ares"} onClick={() => run("ares", async () => { const a = await aresByIco(c.ico); if (!a) throw new Error("Tohle IČO v ARES není."); update((d) => { Object.assign(d.company, a); }); }, "Údaje načteny z ARES")}>Načíst z ARES</Button>
+            <Button icon="search" loading={busy === "ares"} disabled={busy === "ares"} onClick={() => run("ares", async () => { const a = await aresByIco(c.ico); if (!a) throw new Error("Tohle IČO v ARES není."); update((d) => { Object.assign(d.company, a); }); }, "Údaje načteny z ARES")}>Načíst z ARES</Button>
             <Field label="DIČ" className="grow"><Input value={c.dic} onChange={set("dic")} /></Field>
           </div>
           <Field label="Jméno nebo název"><Input value={c.name} onChange={set("name")} /></Field>
@@ -205,7 +205,7 @@ function Email() {
           <div className="row between">
             <label className="row" style={{ gap: 8 }}><Switch on={s.bccSelf} onChange={set("bccSelf")} />Posílat mi skrytou kopii</label>
             <div className="row">
-              <Button disabled={busy === "test" || !s.host || !s.fromEmail} onClick={() => run("test", async () => {
+              <Button loading={busy === "test"} disabled={busy === "test" || !s.host || !s.fromEmail} onClick={() => run("test", async () => {
                 await saveLocal({ smtp: s });
                 await backend.sendEmail({ ...s, fromName: s.fromName || db.company.name, to: [s.fromEmail], bcc: [], subject: "Freekturoid: zkušební e-mail", body: "Odesílání e-mailů z Freekturoidu funguje.", attachments: [] });
               }, "Zkušební e-mail odeslán na tvoji adresu")}>{busy === "test" ? "Odesílám…" : "Poslat zkušební e-mail"}</Button>
@@ -254,7 +254,7 @@ function AppSettings() {
           <div className="muted small">Nové verze se berou z GitHubu. Appka je hledá po spuštění, po probuzení počítače a každý den ve 12:00. Když nějakou najde, ukáže, co je nového, a nainstaluje ji až po tvém souhlasu.</div>
           <div className="row between">
             <label className="row" style={{ gap: 8 }}><Switch on={local.autoUpdateCheck} onChange={(v) => saveLocal({ autoUpdateCheck: v })} />Hledat aktualizace automaticky</label>
-            <Button icon="refresh" disabled={upd.phase !== "idle" || !isTauri} onClick={async () => {
+            <Button icon="refresh" loading={upd.phase === "checking"} disabled={upd.phase !== "idle" || !isTauri} onClick={async () => {
               await saveLocal({ githubToken: token, skipUpdateVersion: "" });
               checkUpdates("manual");
             }}>{upd.phase === "checking" ? "Hledám…" : "Zkontrolovat aktualizace"}</Button>

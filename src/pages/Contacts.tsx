@@ -112,9 +112,9 @@ export function ContactModal({ contact, onClose }: { contact: Contact; onClose: 
     <Modal wide title={isNew ? "Nový kontakt" : "Upravit kontakt"} onClose={onClose} footer={<><Button onClick={onClose}>Zrušit</Button><Button variant="primary" disabled={!c.name.trim()} onClick={save}>Uložit</Button></>}>
       <div className="row" style={{ alignItems: "flex-end" }}>
         <Field label="IČO" className="grow"><Input value={c.ico} onChange={set("ico")} autoFocus={isNew} /></Field>
-        <Button icon="search" disabled={busy === "ares" || c.ico.length < 6} onClick={() => run("ares", async () => { const a = await aresByIco(c.ico); if (!a) throw new Error("Tohle IČO v ARES není."); setC({ ...c, ...a }); })}>Načíst z ARES</Button>
+        <Button icon="search" loading={busy === "ares"} disabled={busy === "ares" || c.ico.length < 6} onClick={() => run("ares", async () => { const a = await aresByIco(c.ico); if (!a) throw new Error("Tohle IČO v ARES není."); setC({ ...c, ...a }); })}>Načíst z ARES</Button>
         <Field label="DIČ" className="grow"><Input value={c.dic} onChange={set("dic")} /></Field>
-        <Button disabled={busy === "vies" || c.dic.length < 4} onClick={() => run("vies", async () => { const r = await viesCheck(c.dic); setVies(r === null ? "VIES teď neodpovídá" : r.valid ? "DIČ je platné" : "DIČ ve VIES není"); })}>Ověřit ve VIES</Button>
+        <Button loading={busy === "vies"} disabled={busy === "vies" || c.dic.length < 4} onClick={() => run("vies", async () => { const r = await viesCheck(c.dic); setVies(r === null ? "VIES teď neodpovídá" : r.valid ? "DIČ je platné" : "DIČ ve VIES není"); })}>Ověřit ve VIES</Button>
       </div>
       {vies && <div className="small muted">{vies}</div>}
       <Field label="Název"><Input value={c.name} onChange={set("name")} /></Field>

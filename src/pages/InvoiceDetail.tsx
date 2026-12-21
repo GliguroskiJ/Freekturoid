@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Invoice } from "../lib/types";
 import { useDb } from "../lib/store";
 import { invTotals, TYPE_LABEL, usesVat, viewStatus } from "../lib/calc";
-import { docTitle, labels, paymentInfo } from "../lib/pdf";
+import { PaperFit } from "../ui/Paper";
 import { fillTemplate, saveIsdoc, savePdf, sendInvoiceMail, smtpReady } from "../lib/docs";
 import { cancelInvoice, deleteInvoice, markPaid, markUnpaid } from "../lib/actions";
 import { fmtIban } from "../lib/bank";
@@ -32,7 +32,7 @@ export default function InvoiceDetail({ id }: { id: string }) {
       title={<span className="row">{TYPE_LABEL[inv.type]} <span className="num">{inv.number}</span> <StatusBadge status={st} /></span>}
       actions={
         <>
-          <Button icon="eye" disabled={busy === "open"} onClick={() => run("open", async () => backend.openPath(await savePdf(inv.id)))}>Otevřít PDF</Button>
+          <Button icon="eye" loading={busy === "open"} disabled={busy === "open"} onClick={() => run("open", async () => backend.openPath(await savePdf(inv.id)))}>Otevřít PDF</Button>
           {inv.status !== "cancelled" && <Button icon="send" onClick={() => setMail(st === "overdue" && inv.sentAt ? "reminder" : "invoice")}>{st === "overdue" && inv.sentAt ? "Poslat upomínku" : "Odeslat e-mailem"}</Button>}
           {inv.status === "open" && <Button variant="accent" icon="check" onClick={() => setPay(true)}>Zaplaceno</Button>}
           <Menu items={[
@@ -57,7 +57,7 @@ export default function InvoiceDetail({ id }: { id: string }) {
             </Empty>
           </div>
         ) : (
-          <Paper inv={inv} />
+          <PaperFit inv={inv} />
         )}
         <div className="col" style={{ gap: 14 }}>
           <div className="card pad col" style={{ gap: 10 }}>
@@ -141,7 +141,7 @@ function MailModal({ inv, kind, onClose }: { inv: Invoice; kind: "invoice" | "re
       footer={<>
         <Button onClick={onClose}>Zrušit</Button>
         {ready
-          ? <Button variant="accent" icon="send" disabled={busy === "send" || !to.trim()} onClick={() => run("send", async () => { await sendInvoiceMail(inv.id, kind, { to, subject, body }); onClose(); }, "E-mail odeslán")}>{busy === "send" ? "Odesílám…" : "Odeslat"}</Button>
+          ? <Button variant="accent" icon="send" loading={busy === "send"} disabled={busy === "send" || !to.trim()} onClick={() => run("send", async () => { await sendInvoiceMail(inv.id, kind, { to, subject, body }); onClose(); }, "E-mail odeslán")}>{busy === "send" ? "Odesílám…" : "Odeslat"}</Button>
           : <Button variant="primary" onClick={() => nav({ page: "settings" })}>Nastavit e-mail</Button>}
       </>}>
       {!ready && <div className="banner"><Icon name="info" /><span>Odesílání e-mailů ještě není nastavené. Stačí jednou vyplnit SMTP v Nastavení.</span></div>}
@@ -150,60 +150,5 @@ function MailModal({ inv, kind, onClose }: { inv: Invoice; kind: "invoice" | "re
       <Field label="Zpráva"><Textarea rows={9} value={body} onChange={setBody} /></Field>
       <div className="row small muted"><Icon name="file" size={14} /> V příloze půjde PDF faktury {inv.number}.</div>
     </Modal>
-  );
-}
-
-/** Náhled dokladu v HTML – odpovídá rozložení generovaného PDF. */
-export function Paper({ inv }: { inv: Invoice }) {
-  const db = useDb();
-  const l = labels(inv.language);
-  const c = db.company;
-  const vat = usesVat(db);
-  const { acc, iban, t } = paymentInfo(db, inv);
-  const m = (n: number) => money(n, inv.currency, { lang: inv.language });
-  const party = (title: string, p: { name: string; street: string; zip: string; city: string; ico: string; dic: string }) => (
-    <div style={{ flex: 1 }}>
-      <div className="p-label" style={{ marginBottom: 7 }}>{title}</div>
-      <div style={{ fontWeight: 700, fontSize: 14 }}>{p.name || "—"}</div>
-      <div>{p.street}</div>
-      <div>{[p.zip, p.city].filter(Boolean).join(" ")}</div>
-      <div className="p-muted" style={{ marginTop: 6 }}>{p.ico && <div>{l.ico}: {p.ico}</div>}{p.dic && <div>{l.dic}: {p.dic}</div>}</div>
-    </div>
-  );
-  const kv = (rows: [string, string][]) => (
-    <table style={{ flex: 1, width: "auto" }}><tbody>{rows.map(([k, v]) => <tr key={k}><td className="p-muted" style={{ padding: "2px 14px 2px 0", width: 1, whiteSpace: "nowrap" }}>{k}</td><td style={{ fontWeight: 650 }}>{v}</td></tr>)}</tbody></table>
-  );
-  return (
-    <div className="paper">
-      <div className="row between" style={{ alignItems: "flex-start" }}>
-        {c.logo ? <img src={c.logo} alt="" style={{ maxHeight: 60, maxWidth: 180 }} /> : <div style={{ fontSize: 18, fontWeight: 700, marginTop: 8 }}>{c.name}</div>}
-        <div className="right"><div className="p-label">{docTitle(db, inv)}</div><div className="p-num">{inv.number || "—"}</div></div>
-      </div>
-      <div className="p-rule" style={{ background: c.accent }} />
-      <div className="row" style={{ alignItems: "flex-start", gap: 30 }}>{party(l.supplier, c)}{party(l.customer, inv.client)}</div>
-      <div className="row" style={{ alignItems: "flex-start", gap: 30, marginTop: 26 }}>
-        {kv([[l.issued, fmtDate(inv.issueDate, inv.language)], ...(vat && inv.type !== "proforma" ? [[l.tax, fmtDate(inv.taxDate, inv.language)] as [string, string]] : []), [l.due, fmtDate(inv.dueDate, inv.language)], [l.method, l[inv.paymentMethod]]])}
-        {inv.paymentMethod === "bank" && acc ? kv([...(acc.number ? [[l.account, acc.number] as [string, string]] : []), ...(iban ? [["IBAN", fmtIban(iban)] as [string, string]] : []), [l.vs, inv.vs || "—"]]) : <div style={{ flex: 1 }} />}
-      </div>
-      {inv.note && <div style={{ marginTop: 24, whiteSpace: "pre-wrap" }}>{inv.note}</div>}
-      <table className="p-items" style={{ marginTop: 22 }}>
-        <thead><tr><th>{l.item}</th><th>{l.qty}</th><th>{l.price}</th>{vat && <th>{l.vat}</th>}<th>{l.total}</th></tr></thead>
-        <tbody>
-          {inv.lines.map((ln) => (
-            <tr key={ln.id}><td>{ln.name}</td><td className="p-muted">{num(ln.qty)} {ln.unit}</td><td className="p-muted">{m(ln.unitPrice)}</td>{vat && <td className="p-muted">{ln.vatRate} %</td>}<td>{m(Math.round(ln.qty * ln.unitPrice * 100) / 100)}</td></tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="row" style={{ justifyContent: "flex-end", marginTop: 18 }}>
-        <div style={{ width: 290 }}>
-          {vat && <div className="row between" style={{ padding: "2px 16px" }}><span className="p-muted">{l.subtotal}</span><span>{m(t.subtotal)}</span></div>}
-          {vat && t.byRate.map((r) => <div key={r.rate} className="row between" style={{ padding: "2px 16px" }}><span className="p-muted">{l.vatTotal} {r.rate} %</span><span>{m(r.vat)}</span></div>)}
-          {t.paid > 0 && <div className="row between" style={{ padding: "2px 16px" }}><span className="p-muted">{l.paid}</span><span>{m(-t.paid)}</span></div>}
-          <div className="p-total"><span>{t.paid > 0 ? l.remaining : l.toPay}</span><b>{m(t.remaining)}</b></div>
-        </div>
-      </div>
-      {inv.footerNote && <div style={{ marginTop: 24, whiteSpace: "pre-wrap" }}>{inv.footerNote}</div>}
-      <div className="p-muted" style={{ marginTop: 26, fontSize: 11 }}>{c.registration} {c.vatMode === "none" ? l.notPayer : c.vatMode === "identified" ? l.identified : ""}</div>
-    </div>
   );
 }

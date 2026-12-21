@@ -30,7 +30,7 @@ export default function Bank() {
   return (
     <Page title="Banka a platby" actions={<>
       <Button icon="edit" onClick={() => setPaste(true)}>Vložit avízo ručně</Button>
-      <Button variant="accent" icon="refresh" disabled={busy === "check"} onClick={check}>{busy === "check" ? "Kontroluji…" : "Zkontrolovat platby"}</Button>
+      <Button variant="accent" icon="refresh" loading={busy === "check"} disabled={busy === "check"} onClick={check}>{busy === "check" ? "Kontroluji…" : "Zkontrolovat platby"}</Button>
     </>}>
       <div className={`banner ${connected ? "green" : ""}`}>
         <Icon name={connected ? "check" : "info"} />
@@ -60,7 +60,7 @@ export default function Bank() {
             </div>
             <div className="row">
               <Button variant="primary" onClick={() => run("save", async () => { await saveLocal({ bankMail: { ...mail, enabled: true } }); setMail({ ...mail, enabled: true }); }, "Uloženo")}>Uložit</Button>
-              <Button disabled={busy === "test" || !mail.password} onClick={() => run("test", async () => {
+              <Button loading={busy === "test"} disabled={busy === "test" || !mail.password} onClick={() => run("test", async () => {
                 const r = await backend.imapFetch({ host: mail.host, port: mail.port, username: mail.username, password: mail.password, from: mail.from, since: "1-Jan-2020" });
                 toast(`Připojení funguje. Nalezeno zpráv od banky: ${r.length}`);
               })}>Vyzkoušet připojení</Button>

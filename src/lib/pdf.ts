@@ -2,16 +2,19 @@ import type { Db, Invoice, Lang } from "./types";
 import { totals, usesVat } from "./calc";
 import { fmtDate, money, num } from "./format";
 import { czIban, fmtIban, spayd } from "./bank";
+import fontRegular from "@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-Regular.woff?url";
+import fontBold from "@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-Bold.woff?url";
+import fontItalic from "@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-Italic.woff?url";
 
 const L = {
   cs: {
     invoice: "Faktura", proforma: "Zálohová faktura", credit: "Opravný daňový doklad", creditNoVat: "Opravný doklad",
     taxDoc: "Faktura – daňový doklad", supplier: "Dodavatel", customer: "Odběratel", ico: "IČO", dic: "DIČ",
-    issued: "Datum vystavení", tax: "Datum zdan. plnění", due: "Datum splatnosti", method: "Způsob úhrady",
-    bank: "Bankovní převod", cash: "Hotově", card: "Kartou", account: "Číslo účtu", vs: "Variabilní symbol",
-    item: "Položka", qty: "Množství", price: "Cena za MJ", vat: "DPH", total: "Celkem", base: "Základ",
+    issued: "Datum vystavení", tax: "Datum zdan. plnění", due: "Datum splatnosti", method: "Způsob platby",
+    bank: "Převodem", cash: "Hotově", card: "Kartou", account: "Bankovní účet", vs: "Variabilní symbol",
+    item: "Položka", qty: "Množství", price: "Cena za MJ", vat: "DPH", total: "Celkem", base: "Základ", amount: "Cena",
     subtotal: "Celkem bez DPH", vatTotal: "DPH", toPay: "Celkem k úhradě", paid: "Uhrazeno", remaining: "Zbývá uhradit",
-    notPayer: "Nejsem plátce DPH.", identified: "Identifikovaná osoba k DPH.", qr: "QR Platba", order: "Objednávka",
+    notPayer: "Neplátce DPH", identified: "Identifikovaná osoba k DPH", qr: "QR Platba", order: "Objednávka",
     alreadyPaid: "Neplaťte, již uhrazeno.", page: "Strana", rate: "Kurz", proformaNote: "Toto není daňový doklad.",
     creditRef: "Opravný doklad k faktuře",
   },
@@ -20,9 +23,9 @@ const L = {
     taxDoc: "Invoice – tax document", supplier: "Supplier", customer: "Bill to", ico: "Reg. No.", dic: "VAT No.",
     issued: "Issue date", tax: "Taxable supply date", due: "Due date", method: "Payment method",
     bank: "Bank transfer", cash: "Cash", card: "Card", account: "Account No.", vs: "Reference",
-    item: "Description", qty: "Qty", price: "Unit price", vat: "VAT", total: "Total", base: "Net",
+    item: "Description", qty: "Qty", price: "Unit price", vat: "VAT", total: "Total", base: "Net", amount: "Amount",
     subtotal: "Subtotal", vatTotal: "VAT", toPay: "Total due", paid: "Paid", remaining: "Balance due",
-    notPayer: "Supplier is not a VAT payer.", identified: "Supplier is an identified person for VAT.", qr: "QR payment", order: "Order",
+    notPayer: "Not a VAT payer", identified: "Identified person for VAT", qr: "QR payment", order: "Order",
     alreadyPaid: "Do not pay, already settled.", page: "Page", rate: "Exchange rate", proformaNote: "This is not a tax document.",
     creditRef: "Credit note for invoice",
   },
@@ -48,197 +51,254 @@ export function paymentInfo(db: Db, inv: Invoice) {
   return { acc, iban, qr, t };
 }
 
-let pdfMakeP: Promise<any> | null = null;
-async function loadPdfMake() {
-  if (!pdfMakeP) {
-    pdfMakeP = (async () => {
-      const [{ default: pdfMake }, fonts] = await Promise.all([
-        import("pdfmake/build/pdfmake"),
-        import("pdfmake/build/vfs_fonts"),
-      ]);
-      const f: any = fonts;
-      (pdfMake as any).vfs = f.default?.vfs ?? f.vfs ?? f.default?.pdfMake?.vfs ?? f.pdfMake?.vfs ?? f.default;
-      return pdfMake;
-    })();
-  }
-  return pdfMakeP;
+// ---------- společný model dokladu (stejný pro náhled v appce i pro PDF) ----------
+
+export type KV = [label: string, value: string];
+export interface PartyView { title: string; name: string; address: string[]; ids: KV[]; flag: string; rows: KV[] }
+export interface InvoiceView {
+  title: string;
+  number: string;
+  logo: string;
+  supplier: PartyView;
+  customer: PartyView;
+  note: string;
+  /** jednoduchý doklad: jen název a cena, jako když fakturuješ jednu službu */
+  simple: boolean;
+  head: string[];
+  rows: string[][];
+  sums: KV[];
+  totalLabel: string;
+  total: string;
+  qr: string | null;
+  qrLabel: string;
+  paidNote: string;
+  footerNote: string;
+  legal: string;
+  contact: string;
 }
 
-export function buildDocDefinition(db: Db, inv: Invoice): any {
+export function invoiceView(db: Db, inv: Invoice): InvoiceView {
   const l = L[inv.language];
   const c = db.company;
   const withVat = usesVat(db);
   const { acc, iban, qr, t } = paymentInfo(db, inv);
-  const accent = c.accent || "#F0461E";
-  const ink = "#16181D";
-  const muted = "#6B7280";
   const m = (n: number) => money(n, inv.currency, { lang: inv.language });
   const related = inv.relatedId ? db.invoices.find((i) => i.id === inv.relatedId) : null;
+  const address = (p: { street: string; zip: string; city: string; country: string }) =>
+    [p.street, [p.zip, p.city].filter(Boolean).join(" "), p.country && p.country !== "Česká republika" ? p.country : ""].filter(Boolean);
+  const ids = (p: { ico: string; dic: string }): KV[] => [...(p.ico ? [[l.ico, p.ico] as KV] : []), ...(p.dic ? [[l.dic, p.dic] as KV] : [])];
+  const foreign = inv.currency !== "CZK";
 
-  const party = (title: string, p: { name: string; street: string; zip: string; city: string; country: string; ico: string; dic: string }, extra: string[] = []) => ({
-    stack: [
-      { text: title.toUpperCase(), style: "label", margin: [0, 0, 0, 6] },
-      { text: p.name || "—", bold: true, fontSize: 11.5, margin: [0, 0, 0, 3] },
-      { text: [p.street, [p.zip, p.city].filter(Boolean).join(" "), p.country && p.country !== "Česká republika" ? p.country : ""].filter(Boolean).join("\n"), color: ink, lineHeight: 1.25 },
-      {
-        margin: [0, 6, 0, 0],
-        color: muted,
-        text: [p.ico ? `${l.ico}: ${p.ico}` : "", p.dic ? `${l.dic}: ${p.dic}` : "", ...extra].filter(Boolean).join("\n"),
-        lineHeight: 1.25,
-      },
-    ],
+  const pay: KV[] = [];
+  if (inv.paymentMethod === "bank" && acc) {
+    if (acc.number && !foreign) pay.push([l.account, acc.number]);
+    if (iban && (foreign || !acc.number)) pay.push(["IBAN", fmtIban(iban)]);
+    if (acc.swift && foreign) pay.push(["SWIFT", acc.swift]);
+    pay.push([l.vs, inv.vs || "—"]);
+  }
+  pay.push([l.method, l[inv.paymentMethod]]);
+
+  const dates: KV[] = [
+    [l.issued, fmtDate(inv.issueDate, inv.language)],
+    ...(withVat && inv.type !== "proforma" ? [[l.tax, fmtDate(inv.taxDate, inv.language)] as KV] : []),
+    [l.due, fmtDate(inv.dueDate, inv.language)],
+    ...(inv.orderNumber ? [[l.order, inv.orderNumber] as KV] : []),
+  ];
+
+  const lines = inv.lines.filter((ln) => ln.name.trim() || ln.unitPrice);
+  const simple = !withVat && lines.every((ln) => ln.qty === 1);
+  const head = simple ? [l.item, l.amount] : withVat ? [l.item, l.qty, l.price, l.vat, l.total] : [l.item, l.qty, l.price, l.total];
+  const rows = lines.map((ln) => {
+    const sum = m(Math.round(ln.qty * ln.unitPrice * 100) / 100);
+    if (simple) return [ln.name, sum];
+    const r = [ln.name, `${num(ln.qty)} ${ln.unit}`.trim(), m(ln.unitPrice)];
+    if (withVat) r.push(`${ln.vatRate} %`);
+    r.push(sum);
+    return r;
   });
 
-  const head = withVat
-    ? [l.item, l.qty, l.price, l.vat, l.total]
-    : [l.item, l.qty, l.price, l.total];
-  const widths = withVat ? ["*", 62, 80, 36, 86] : ["*", 70, 90, 96];
-  const rows = inv.lines.map((ln) => {
-    const base = [
-      { text: ln.name, margin: [0, 5, 0, 5] },
-      { text: `${num(ln.qty)} ${ln.unit}`.trim(), alignment: "right", margin: [0, 5, 0, 5], color: muted },
-      { text: m(ln.unitPrice), alignment: "right", margin: [0, 5, 0, 5], color: muted },
-    ];
-    if (withVat) base.push({ text: `${ln.vatRate} %`, alignment: "right", margin: [0, 5, 0, 5], color: muted });
-    base.push({ text: m(Math.round(ln.qty * ln.unitPrice * 100) / 100), alignment: "right", margin: [0, 5, 0, 5] } as any);
-    return base;
-  });
-
-  const sumRows: any[] = [];
+  const sums: KV[] = [];
   if (withVat) {
-    sumRows.push([{ text: l.subtotal, color: muted }, { text: m(t.subtotal), alignment: "right" }]);
-    for (const r of t.byRate) sumRows.push([{ text: `${l.vatTotal} ${r.rate} %`, color: muted }, { text: m(r.vat), alignment: "right" }]);
+    sums.push([l.subtotal, m(t.subtotal)]);
+    for (const r of t.byRate) sums.push([`${l.vatTotal} ${r.rate} %`, m(r.vat)]);
   }
   if (t.paid > 0) {
-    sumRows.push([{ text: l.total, color: muted }, { text: m(t.total), alignment: "right" }]);
-    sumRows.push([{ text: l.paid, color: muted }, { text: m(-t.paid), alignment: "right" }]);
+    sums.push([l.total, m(t.total)]);
+    sums.push([l.paid, m(-t.paid)]);
   }
-  const dueLabel = t.paid > 0 ? l.remaining : l.toPay;
-
-  const meta: [string, string][] = [
-    [l.issued, fmtDate(inv.issueDate, inv.language)],
-    ...(withVat && inv.type !== "proforma" ? ([[l.tax, fmtDate(inv.taxDate, inv.language)]] as [string, string][]) : []),
-    [l.due, fmtDate(inv.dueDate, inv.language)],
-    [l.method, l[inv.paymentMethod]],
-    ...(inv.orderNumber ? ([[l.order, inv.orderNumber]] as [string, string][]) : []),
-  ];
-  const pay: [string, string][] =
-    inv.paymentMethod === "bank" && acc
-      ? [
-          ...(acc.number ? ([[l.account, acc.number]] as [string, string][]) : []),
-          ...(iban ? ([["IBAN", fmtIban(iban)]] as [string, string][]) : []),
-          ...(acc.swift ? ([["SWIFT", acc.swift]] as [string, string][]) : []),
-          [l.vs, inv.vs],
-        ]
-      : [];
-  const kv = (rows2: [string, string][]) => ({
-    table: { widths: ["auto", "*"], body: rows2.map(([k, v]) => [{ text: k, color: muted }, { text: v, bold: true }]) },
-    layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingLeft: () => 0, paddingRight: () => 10, paddingTop: () => 2, paddingBottom: () => 2 },
-  });
 
   const notes: string[] = [];
   if (inv.type === "credit" && related) notes.push(`${l.creditRef} ${related.number}.`);
   if (inv.note) notes.push(inv.note);
 
-  const legal = [
-    c.registration,
-    c.vatMode === "none" ? l.notPayer : c.vatMode === "identified" ? l.identified : "",
-    inv.type === "proforma" ? l.proformaNote : "",
-    inv.currency !== "CZK" && inv.exchangeRate !== 1 ? `${l.rate}: 1 ${inv.currency} = ${num(inv.exchangeRate)} CZK` : "",
-  ].filter(Boolean).join(" ");
+  return {
+    title: docTitle(db, inv),
+    number: inv.number,
+    logo: c.logo,
+    supplier: {
+      title: l.supplier, name: c.name, address: address(c), ids: ids(c),
+      flag: c.vatMode === "none" ? l.notPayer : c.vatMode === "identified" ? l.identified : "",
+      rows: pay,
+    },
+    customer: { title: l.customer, name: inv.client.name, address: address(inv.client), ids: ids(inv.client), flag: "", rows: dates },
+    note: notes.join("\n\n"),
+    simple, head, rows, sums,
+    totalLabel: t.paid > 0 ? l.remaining : sums.length ? l.toPay : "",
+    total: m(t.remaining),
+    qr,
+    qrLabel: l.qr,
+    paidNote: t.remaining <= 0 && t.paid > 0 ? l.alreadyPaid : "",
+    footerNote: inv.footerNote,
+    legal: [
+      c.registration,
+      inv.type === "proforma" ? l.proformaNote : "",
+      foreign && inv.exchangeRate !== 1 ? `${l.rate}: 1 ${inv.currency} = ${num(inv.exchangeRate)} CZK` : "",
+    ].filter(Boolean).join(" "),
+    contact: [c.email, c.phone, c.web].filter(Boolean).join("  ·  "),
+  };
+}
+
+// ---------- PDF ----------
+
+
+const FONTS = { Plex: { normal: "Plex-Regular.woff", bold: "Plex-Bold.woff", italics: "Plex-Italic.woff", bolditalics: "Plex-Bold.woff" } };
+
+async function fontB64(url: string): Promise<string> {
+  const buf = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+let pdfMakeP: Promise<{ pdfMake: any; vfs: Record<string, string> }> | null = null;
+async function loadPdfMake() {
+  if (!pdfMakeP) {
+    pdfMakeP = (async () => {
+      const [{ default: pdfMake }, r, b, i] = await Promise.all([
+        import("pdfmake/build/pdfmake"),
+        fontB64(fontRegular), fontB64(fontBold), fontB64(fontItalic),
+      ]);
+      return { pdfMake, vfs: { "Plex-Regular.woff": r, "Plex-Bold.woff": b, "Plex-Italic.woff": i } };
+    })();
+    pdfMakeP.catch(() => { pdfMakeP = null; });
+  }
+  return pdfMakeP;
+}
+
+const INK = "#1A1A1A";
+const MUTED = "#6F6F6F";
+const LINE = "#D9D9D9";
+const PAGE_W = 595.28;
+const MARGIN = 38;
+const GAP = 40;
+const COL = (PAGE_W - 2 * MARGIN - GAP) / 2;
+const noLines = { hLineWidth: () => 0, vLineWidth: () => 0, paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 1.6, paddingBottom: () => 1.6 };
+
+export function buildDocDefinition(db: Db, inv: Invoice): any {
+  const v = invoiceView(db, inv);
+  const kv = (rows: KV[]) =>
+    rows.length ? { table: { widths: ["auto", "*"], body: rows.map(([k, val]) => [{ text: k, color: MUTED }, { text: val, alignment: "right" }]) }, layout: noLines, margin: [0, 12, 0, 0] } : null;
+  const party = (p: PartyView) => ({
+    width: COL,
+    stack: [
+      { canvas: [{ type: "line", x1: 0, y1: 0, x2: 12, y2: 0, lineWidth: 1, lineColor: INK }] },
+      { text: p.title.toUpperCase(), fontSize: 7.5, color: MUTED, characterSpacing: 0.3, margin: [0, 9, 0, 13] },
+      { text: p.name || "—", bold: true, fontSize: 10, margin: [0, 0, 0, 4] },
+      { text: p.address.join("\n"), color: MUTED, lineHeight: 1.35 },
+      kv(p.ids),
+      p.flag ? { text: p.flag, margin: [0, p.ids.length ? 0 : 12, 0, 0] } : null,
+      kv(p.rows),
+    ].filter(Boolean),
+  });
+  const n = v.head.length;
+  const widths = v.simple ? ["*", 110] : n === 5 ? ["*", 62, 80, 40, 86] : ["*", 70, 90, 96];
+  const totalW = COL + 30;
 
   return {
     pageSize: "A4",
-    pageMargins: [46, 46, 46, 64],
-    info: { title: `${docTitle(db, inv)} ${inv.number}`, author: c.name, creator: "Freekturoid" },
-    defaultStyle: { font: "Roboto", fontSize: 9.5, color: ink },
-    styles: { label: { fontSize: 7.5, color: muted, characterSpacing: 0.8, bold: true } },
+    pageMargins: [MARGIN, 36, MARGIN, 64],
+    info: { title: `${v.title} ${v.number}`, author: v.supplier.name, creator: "Freekturoid" },
+    defaultStyle: { font: "Plex", fontSize: 8.5, color: INK },
     footer: (page: number, pages: number) => ({
-      margin: [46, 16, 46, 0],
-      columns: [
-        { text: [c.email, c.phone, c.web].filter(Boolean).join("  ·  "), color: muted, fontSize: 8 },
-        { text: pages > 1 ? `${l.page} ${page}/${pages}` : "", alignment: "right", color: muted, fontSize: 8 },
+      margin: [MARGIN, 14, MARGIN, 0],
+      stack: [
+        { text: v.legal, color: MUTED, fontSize: 7 },
+        {
+          columns: [
+            { text: v.contact, color: MUTED, fontSize: 7 },
+            { text: pages > 1 ? `${page}/${pages}` : "", alignment: "right", color: MUTED, fontSize: 7 },
+          ],
+          margin: [0, 3, 0, 0],
+        },
       ],
     }),
     content: [
       {
         columns: [
-          c.logo ? { image: c.logo, fit: [150, 54] } : { text: c.name, fontSize: 15, bold: true, margin: [0, 8, 0, 0] },
+          v.logo ? { image: v.logo, fit: [170, 46], width: "*" } : { text: "", width: "*" },
           {
+            width: COL,
             stack: [
-              { text: docTitle(db, inv).toUpperCase(), style: "label", alignment: "right" },
-              { text: inv.number || "—", fontSize: 22, bold: true, alignment: "right", margin: [0, 2, 0, 0] },
+              { canvas: [{ type: "line", x1: 0, y1: 0, x2: COL, y2: 0, lineWidth: 1.6, lineColor: INK }] },
+              { text: [{ text: `${v.title} `, bold: true }, { text: v.number || "", bold: true, color: MUTED }], fontSize: 15, margin: [0, 9, 0, 0] },
             ],
           },
         ],
+        columnGap: GAP,
       },
-      { canvas: [{ type: "rect", x: 0, y: 0, w: 503, h: 3, r: 1.5, color: accent }], margin: [0, 16, 0, 22] },
-      { columns: [party(l.supplier, c), party(l.customer, inv.client)], columnGap: 28 },
-      { columns: [kv(meta), pay.length ? kv(pay) : { text: "" }], columnGap: 28, margin: [0, 24, 0, 0] },
-      notes.length ? { text: notes.join("\n\n"), margin: [0, 22, 0, 0], lineHeight: 1.3 } : null,
+      { columns: [party(v.supplier), party(v.customer)], columnGap: GAP, margin: [0, 22, 0, 0] },
+      v.note ? { text: v.note, italics: true, color: MUTED, margin: [0, 34, 0, 0], lineHeight: 1.3 } : null,
       {
-        margin: [0, 22, 0, 0],
+        margin: [0, v.note ? 16 : 34, 0, 0],
         table: {
           headerRows: 1,
           widths,
           body: [
-            head.map((h, i) => ({ text: h.toUpperCase(), style: "label", alignment: i === 0 ? "left" : "right", margin: [0, 0, 0, 6] })),
-            ...rows,
+            v.head.map((h, i) => ({ text: v.simple && i === 0 ? "" : h.toUpperCase(), fontSize: 7, color: MUTED, characterSpacing: 0.3, alignment: i === 0 ? "left" : "right", margin: [0, 0, 0, 5] })),
+            ...v.rows.map((r) => r.map((cell, i) => ({ text: cell, alignment: i === 0 ? "left" : "right", color: i === 0 || i === r.length - 1 ? INK : MUTED, margin: [0, 6, 0, 6] }))),
           ],
         },
         layout: {
-          hLineWidth: (i: number) => (i === 0 ? 0 : i === 1 ? 1 : 0.5),
+          hLineWidth: (i: number) => (i === 0 ? 0 : 0.7),
           vLineWidth: () => 0,
-          hLineColor: (i: number) => (i === 1 ? ink : "#E5E7EB"),
-          paddingLeft: () => 0,
-          paddingRight: () => 0,
-          paddingTop: () => 0,
-          paddingBottom: () => 0,
+          hLineColor: () => LINE,
+          paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 0, paddingBottom: () => 0,
         },
       },
       {
         unbreakable: true,
-        margin: [0, 18, 0, 0],
+        margin: [0, 28, 0, 0],
         columns: [
-          qr
-            ? { stack: [{ qr, fit: 108, eccLevel: "M" }, { text: l.qr, style: "label", margin: [0, 5, 0, 0] }], width: 130 }
-            : { text: t.remaining <= 0 && t.paid > 0 ? l.alreadyPaid : "", width: "*", color: muted, margin: [0, 8, 0, 0] },
+          v.qr
+            ? { width: 96, stack: [{ qr: v.qr, fit: 92, eccLevel: "M", margin: [8, 8, 0, 0] }, { text: v.qrLabel, color: "#9A9A9A", fontSize: 7.5, margin: [14, 5, 0, 0] }] }
+            : { width: 96, text: v.paidNote, color: MUTED },
           { text: "", width: "*" },
           {
-            width: 240,
+            width: totalW,
             stack: [
-              sumRows.length
-                ? {
-                    table: { widths: ["*", "auto"], body: sumRows },
-                    layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 2, paddingBottom: () => 2 },
-                    margin: [14, 0, 14, 8],
-                  }
-                : null,
+              v.sums.length ? { table: { widths: ["*", "auto"], body: v.sums.map(([k, val]) => [{ text: k, color: MUTED }, { text: val, alignment: "right" }]) }, layout: noLines, margin: [0, 0, 0, 8] } : null,
+              { canvas: [{ type: "line", x1: 0, y1: 0, x2: totalW, y2: 0, lineWidth: 1, lineColor: INK }] },
               {
-                table: {
-                  widths: ["*", "auto"],
-                  body: [[
-                    { text: dueLabel, color: "#FFFFFF", margin: [14, 11, 0, 11] },
-                    { text: m(t.remaining), color: "#FFFFFF", bold: true, fontSize: 14, alignment: "right", margin: [0, 8, 14, 8] },
-                  ]],
-                },
-                layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => ink, paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 0, paddingBottom: () => 0 },
+                columns: [
+                  { text: v.totalLabel, color: MUTED, margin: [0, 5, 0, 0], width: "*" },
+                  { text: v.total, bold: true, fontSize: 13, alignment: "right", width: "auto" },
+                ],
+                margin: [0, 9, 0, 0],
               },
             ].filter(Boolean),
           },
         ],
       },
-      inv.footerNote ? { text: inv.footerNote, margin: [0, 24, 0, 0], lineHeight: 1.3 } : null,
-      { text: legal, color: muted, fontSize: 8.5, margin: [0, 24, 0, 0], lineHeight: 1.3 },
+      v.footerNote ? { text: v.footerNote, margin: [0, 26, 0, 0], lineHeight: 1.3 } : null,
     ].filter(Boolean),
   };
 }
 
 export async function invoicePdfBase64(db: Db, inv: Invoice): Promise<string> {
-  const pdfMake = await loadPdfMake();
+  const { pdfMake, vfs } = await loadPdfMake();
   return new Promise((resolve, reject) => {
     try {
-      pdfMake.createPdf(buildDocDefinition(db, inv)).getBase64((b64: string) => resolve(b64));
+      pdfMake.createPdf(buildDocDefinition(db, inv), undefined, FONTS, vfs).getBase64((b64: string) => resolve(b64));
     } catch (err) {
       reject(err);
     }
