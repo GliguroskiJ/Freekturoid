@@ -34,6 +34,16 @@ export default function Dashboard() {
         </>
       }
     >
+      {db.invoices.length === 0 && (
+        <div className="card pad row">
+          <div className="empty-icon" style={{ margin: 0 }}><Icon name="folder" size={22} /></div>
+          <div className="grow">
+            <b>Začni načtením svých dosavadních faktur</b>
+            <div className="muted small">Appka přečte PDF ve složkách roků, doplní odběratele z ARES a spočítá, kolik ti letos zbývá do limitu paušálu.</div>
+          </div>
+          <Button variant="primary" icon="refresh" onClick={() => nav({ page: "folder" })}>Načíst ze složky</Button>
+        </div>
+      )}
       <div className="grid g4">
         <div className="card stat">
           <div className="stat-label"><i className="dot" style={{ background: "var(--green)" }} />Přijato v roce {year}</div>
