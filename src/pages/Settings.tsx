@@ -6,6 +6,7 @@ import { aresByIco } from "../lib/lookup";
 import { formatNumber } from "../lib/calc";
 import { backend, isTauri, join } from "../lib/backend";
 import { today, uid } from "../lib/format";
+import { checkUpdates, useUpdates } from "../lib/updates";
 import { Button, Field, Icon, Input, NumInput, Page, Seg, Select, Setting, Switch, Textarea, useAction, useToast } from "../ui";
 
 type Tab = "company" | "invoices" | "email" | "app";
@@ -243,31 +244,32 @@ function AppSettings() {
   const { busy, run } = useAction();
   const [version, setVersion] = useState("");
   const [token, setToken] = useState(local.githubToken);
-  const [found, setFound] = useState<string | null>(null);
+  const upd = useUpdates();
   useEffect(() => { backend.version().then(setVersion); }, []);
   return (
     <>
       <div className="card">
         <div className="card-head"><h2>Aktualizace</h2><span className="badge">verze {version}</span></div>
         <div className="card-body col" style={{ gap: 14 }}>
-          <div className="muted small">Nové verze se stahují z GitHubu (repozitář GliguroskiJ/Freekturoid). Protože je repozitář soukromý, potřebuje appka přístupový token jen pro čtení: GitHub → Settings → Developer settings → Fine-grained tokens, oprávnění Contents: Read-only pro tento repozitář.</div>
-          <div className="row" style={{ alignItems: "flex-end" }}>
-            <Field label="GitHub token" className="grow"><Input type="password" value={token} onChange={(v) => setToken(v.trim())} placeholder="github_pat_…" /></Field>
-            <Button onClick={() => backend.openUrl("https://github.com/settings/personal-access-tokens/new")}>Vytvořit token</Button>
-            <Button variant="primary" onClick={() => run("save", () => saveLocal({ githubToken: token }), "Token uložen")}>Uložit</Button>
-          </div>
+          <div className="muted small">Nové verze se berou z GitHubu (GliguroskiJ/Freekturoid). Appka je hledá po spuštění, po probuzení počítače a každý den ve 12:00. Když nějakou najde, ukáže, co je nového, a nainstaluje ji až po tvém souhlasu.</div>
           <div className="row between">
-            <label className="row" style={{ gap: 8 }}><Switch on={local.autoUpdateCheck} onChange={(v) => saveLocal({ autoUpdateCheck: v })} />Hledat aktualizace při spuštění</label>
-            <div className="row">
-              {found && <Button variant="accent" disabled={busy === "install"} onClick={() => run("install", () => backend.updateInstall(token))}>{busy === "install" ? "Stahuji…" : `Nainstalovat ${found}`}</Button>}
-              <Button icon="refresh" disabled={busy === "check" || !isTauri} onClick={() => run("check", async () => {
-                await saveLocal({ githubToken: token });
-                const u = await backend.updateCheck(token);
-                setFound(u?.version || null);
-                toast(u ? `K dispozici je verze ${u.version}` : "Máš nejnovější verzi");
-              })}>{busy === "check" ? "Hledám…" : "Zkontrolovat aktualizace"}</Button>
-            </div>
+            <label className="row" style={{ gap: 8 }}><Switch on={local.autoUpdateCheck} onChange={(v) => saveLocal({ autoUpdateCheck: v })} />Hledat aktualizace automaticky</label>
+            <Button icon="refresh" disabled={upd.phase !== "idle" || !isTauri} onClick={async () => {
+              await saveLocal({ githubToken: token, skipUpdateVersion: "" });
+              checkUpdates("manual");
+            }}>{upd.phase === "checking" ? "Hledám…" : "Zkontrolovat aktualizace"}</Button>
           </div>
+          <details>
+            <summary className="small muted" style={{ cursor: "pointer" }}>Soukromý repozitář</summary>
+            <div className="col" style={{ gap: 10, marginTop: 10 }}>
+              <div className="muted small">Dokud je repozitář na GitHubu soukromý, potřebuje appka token jen pro čtení (Fine-grained token, oprávnění Contents: Read-only pro tento repozitář). U veřejného repozitáře nech pole prázdné.</div>
+              <div className="row" style={{ alignItems: "flex-end" }}>
+                <Field label="GitHub token" className="grow"><Input type="password" value={token} onChange={(v) => setToken(v.trim())} placeholder="github_pat_…" /></Field>
+                <Button onClick={() => backend.openUrl("https://github.com/settings/personal-access-tokens/new")}>Vytvořit token</Button>
+                <Button variant="primary" onClick={() => run("save", () => saveLocal({ githubToken: token }), "Token uložen")}>Uložit</Button>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
       <div className="card">

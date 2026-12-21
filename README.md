@@ -32,7 +32,11 @@ git tag v0.2.0 && git push origin v0.2.0
 ```
 
 GitHub Actions sestaví instalátory pro Mac (`.dmg`) a Windows (`.exe`), založí Release a appka si aktualizaci nabídne sama.
-V repozitáři musí být secret `TAURI_SIGNING_PRIVATE_KEY` (klíč, kterým se podepisují aktualizace).
+Poznámky k verzi se berou ze sekce dané verze v `CHANGELOG.md`. Žádný klíč ani secret není potřeba.
+
+## Aktualizace
+
+Stejně jako u T212 Widgetu: appka hledá nové verze v GitHub Releases po spuštění, po probuzení počítače, každý den ve 12:00 a na vyžádání v Nastavení. Ukáže, co je nového, a nabídne **Stáhnout a nainstalovat**, **Teď ne** nebo **Přeskočit tuto verzi**. Stažený soubor ověří (velikost a SHA-256), nainstaluje a sama se znovu otevře. Bez tokenu to funguje u veřejného repozitáře, u soukromého se v Nastavení jednou vloží token jen pro čtení.
 
 ## Kde jsou data
 

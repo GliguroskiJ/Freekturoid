@@ -261,4 +261,6 @@ export interface LocalSettings {
   /** Čtení bankovních avíz z e-mailu (IMAP). */
   bankMail: { enabled: boolean; host: string; port: number; username: string; password: string; from: string; accountId: string };
   autoUpdateCheck: boolean;
+  /** Verze, kterou uživatel nechce nabízet. */
+  skipUpdateVersion: string;
 }

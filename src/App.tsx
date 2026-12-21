@@ -3,7 +3,8 @@ import { clearError, flush, init, useDb, useLocal, useStore } from "./lib/store"
 import { startAutomation } from "./lib/automation";
 import { outstanding } from "./lib/calc";
 import { pausalState } from "./lib/pausal";
-import { backend, isTauri } from "./lib/backend";
+import { openUpdateDialog, startUpdateSchedule, useUpdates } from "./lib/updates";
+import UpdateDialog from "./UpdateDialog";
 import { money } from "./lib/format";
 import { Bar, Button, Icon, NavCtx, ToastHost, useToast, type Route } from "./ui";
 import Onboarding from "./pages/Onboarding";
@@ -48,8 +49,7 @@ function Shell() {
   const error = useStore((s) => s.error);
   const toast = useToast();
   const [route, setRoute] = useState<Route>({ page: "dashboard" });
-  const [update, setUpdate] = useState<{ version: string } | null>(null);
-  const [updating, setUpdating] = useState(false);
+  const upd = useUpdates();
 
   useEffect(() => {
     const t = local.theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : local.theme;
@@ -59,10 +59,7 @@ function Shell() {
   useEffect(() => {
     if (!local.dataDir) return;
     startAutomation();
-    if (local.autoUpdateCheck && isTauri) {
-      const t = setTimeout(() => backend.updateCheck(local.githubToken).then((u) => u && setUpdate(u)).catch(() => {}), 4000);
-      return () => clearTimeout(t);
-    }
+    startUpdateSchedule();
   }, [local.dataDir]);
 
   useEffect(() => {
@@ -112,12 +109,11 @@ function Shell() {
               </div>
             ))}
           </nav>
-          {update && (
+          {upd.info && (
             <div className="side-card">
-              <div className="row between"><b>Nová verze {update.version}</b><Icon name="sparkle" style={{ color: "var(--accent)" }} /></div>
-              <Button sm variant="accent" style={{ width: "100%", marginTop: 8 }} disabled={updating}
-                onClick={() => { setUpdating(true); backend.updateInstall(local.githubToken).catch((e) => { setUpdating(false); toast(String(e), "error"); }); }}>
-                {updating ? "Stahuji…" : "Aktualizovat a restartovat"}
+              <div className="row between"><b>Nová verze {upd.info.version}</b><Icon name="sparkle" style={{ color: "var(--accent)" }} /></div>
+              <Button sm variant="accent" style={{ width: "100%", marginTop: 8 }} onClick={openUpdateDialog}>
+                {upd.phase === "downloading" ? `Stahuji… ${Math.round(upd.progress * 100)} %` : "Zobrazit aktualizaci"}
               </Button>
             </div>
           )}
@@ -149,6 +145,7 @@ function Shell() {
           {route.page === "folder" && <Folder />}
           {route.page === "settings" && <Settings />}
         </main>
+        <UpdateDialog />
       </div>
     </NavCtx.Provider>
   );

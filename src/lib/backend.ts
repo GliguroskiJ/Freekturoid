@@ -82,11 +82,16 @@ export const backend = {
     if (isTauri) return invoke("send_email", { mail });
     console.info("E-mail (simulace):", mail);
   },
-  async updateCheck(token: string): Promise<{ version: string; currentVersion: string; notes: string | null } | null> {
+  async updateCheck(token: string): Promise<unknown> {
     return isTauri ? invoke("update_check", { token }) : null;
   },
   async updateInstall(token: string): Promise<void> {
     if (isTauri) return invoke("update_install", { token });
+  },
+  async onUpdateProgress(cb: (ratio: number) => void): Promise<() => void> {
+    if (!isTauri) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<number>("update-progress", (ev) => cb(ev.payload));
   },
   async pickFolder(title: string): Promise<string | null> {
     if (!isTauri) return "/Faktury";

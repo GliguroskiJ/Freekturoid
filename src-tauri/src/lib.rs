@@ -5,14 +5,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tauri::Manager;
-use tauri_plugin_updater::UpdaterExt;
 
-const REPO: &str = "GliguroskiJ/Freekturoid";
-const UA: &str = "Freekturoid-Desktop";
+mod updater;
 
-type R<T> = Result<T, String>;
+pub(crate) const REPO: &str = "GliguroskiJ/Freekturoid";
+pub(crate) const UA: &str = "Freekturoid-Desktop";
 
-fn e<E: std::fmt::Display>(err: E) -> String {
+pub(crate) type R<T> = Result<T, String>;
+
+pub(crate) fn e<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
 }
 
@@ -263,7 +264,7 @@ struct HttpRes {
     body: String,
 }
 
-fn client() -> R<reqwest::Client> {
+pub(crate) fn client() -> R<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(UA)
         .timeout(std::time::Duration::from_secs(40))
@@ -368,92 +369,6 @@ async fn send_email(mail: Mail) -> R<()> {
     Ok(())
 }
 
-// ---------- aktualizace z GitHub Releases ----------
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateInfo {
-    version: String,
-    current_version: String,
-    notes: Option<String>,
-}
-
-async fn find_manifest_url(token: &str) -> R<Option<String>> {
-    let mut rb = client()?
-        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
-        .header("Accept", "application/vnd.github+json");
-    if !token.is_empty() {
-        rb = rb.header("Authorization", format!("Bearer {token}"));
-    }
-    let res = rb.send().await.map_err(e)?;
-    let status = res.status().as_u16();
-    if status == 404 {
-        return if token.is_empty() {
-            Err("Repozitář je soukromý. Vlož GitHub token v Nastavení → Aktualizace.".into())
-        } else {
-            Ok(None)
-        };
-    }
-    if status == 401 || status == 403 {
-        return Err("GitHub token není platný nebo nemá přístup k repozitáři.".into());
-    }
-    if status >= 400 {
-        return Err(format!("GitHub odpověděl chybou {status}."));
-    }
-    let json: serde_json::Value = res.json().await.map_err(e)?;
-    let url = json["assets"].as_array().and_then(|assets| {
-        assets
-            .iter()
-            .find(|a| a["name"] == "latest.json")
-            .and_then(|a| a["url"].as_str().map(|s| s.to_string()))
-    });
-    Ok(url)
-}
-
-async fn build_updater(app: &tauri::AppHandle, token: &str) -> R<Option<tauri_plugin_updater::Updater>> {
-    let Some(manifest) = find_manifest_url(token).await? else {
-        return Ok(None);
-    };
-    let mut b = app
-        .updater_builder()
-        .endpoints(vec![manifest.parse().map_err(e)?])
-        .map_err(e)?
-        .header("Accept", "application/octet-stream")
-        .map_err(e)?;
-    if !token.is_empty() {
-        b = b.header("Authorization", format!("Bearer {token}")).map_err(e)?;
-    }
-    Ok(Some(b.build().map_err(e)?))
-}
-
-#[tauri::command]
-async fn update_check(app: tauri::AppHandle, token: String) -> R<Option<UpdateInfo>> {
-    let Some(updater) = build_updater(&app, token.trim()).await? else {
-        return Ok(None);
-    };
-    let found = updater.check().await.map_err(e)?;
-    Ok(found.map(|u| UpdateInfo {
-        version: u.version.clone(),
-        current_version: u.current_version.clone(),
-        notes: u.body.clone(),
-    }))
-}
-
-#[tauri::command]
-async fn update_install(app: tauri::AppHandle, token: String) -> R<()> {
-    let Some(updater) = build_updater(&app, token.trim()).await? else {
-        return Err("Žádná aktualizace není k dispozici.".into());
-    };
-    let Some(update) = updater.check().await.map_err(e)? else {
-        return Err("Žádná aktualizace není k dispozici.".into());
-    };
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(e)?;
-    app.restart();
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -467,7 +382,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             config_dir,
             fs_read_text,
@@ -484,8 +398,8 @@ pub fn run() {
             pdf_text,
             imap_fetch,
             send_email,
-            update_check,
-            update_install
+            updater::update_check,
+            updater::update_install
         ])
         .run(tauri::generate_context!())
         .expect("Freekturoid se nepodařilo spustit");

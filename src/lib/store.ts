@@ -43,7 +43,7 @@ export function defaultLocal(): LocalSettings {
     dataDir: null, theme: "system", githubToken: "", fioTokens: {},
     smtp: { host: "", port: 465, username: "", password: "", security: "tls", fromName: "", fromEmail: "", bccSelf: true },
     bankMail: { enabled: false, host: "imap.gmail.com", port: 993, username: "", password: "", from: "airbank.cz", accountId: "" },
-    autoUpdateCheck: true,
+    autoUpdateCheck: true, skipUpdateVersion: "",
   };
 }
 
