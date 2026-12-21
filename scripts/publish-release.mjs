@@ -24,10 +24,12 @@ const macSig = pick(/\.app\.tar\.gz\.sig$/);
 const dmg = pick(/\.dmg$/);
 const winExe = pick(/-setup\.exe$/);
 const winSig = pick(/-setup\.exe\.sig$/);
-if (!macArchive || !macSig || !winExe || !winSig) {
-  console.error("Chybí některý z balíčků:", { macArchive, macSig, dmg, winExe, winSig });
+if (!winExe || !dmg) {
+  console.error("Chybí instalátor:", { dmg, winExe });
   process.exit(1);
 }
+// bez podpisového klíče vzniknou jen instalátory, aktualizace v appce se pro tuto verzi nenabídne
+const signed = !!(macArchive && macSig && winSig);
 
 // přehledné názvy souborů ke stažení
 const staged = "staged";
@@ -37,11 +39,8 @@ const stage = (src, name) => {
   fs.copyFileSync(src, dst);
   return dst;
 };
-const upload = [
-  stage(macArchive, "Freekturoid-mac.app.tar.gz"),
-  stage(winExe, `Freekturoid-${version}-windows-setup.exe`),
-];
-if (dmg) upload.push(stage(dmg, `Freekturoid-${version}-mac.dmg`));
+const upload = [stage(winExe, `Freekturoid-${version}-windows-setup.exe`), stage(dmg, `Freekturoid-${version}-mac.dmg`)];
+if (macArchive) upload.push(stage(macArchive, "Freekturoid-mac.app.tar.gz"));
 
 try {
   gh("release", "view", tag, "--repo", repo);
@@ -49,6 +48,11 @@ try {
   gh("release", "create", tag, "--repo", repo, "--title", `Freekturoid ${version}`, "--generate-notes");
 }
 gh("release", "upload", tag, ...upload, "--repo", repo, "--clobber");
+
+if (!signed) {
+  console.log(`Release ${tag} je venku bez latest.json (chybí podpisový klíč).`);
+  process.exit(0);
+}
 
 const release = JSON.parse(gh("api", `repos/${repo}/releases/tags/${tag}`));
 const assetUrl = (name) => {
