@@ -1,10 +1,13 @@
 import { useMemo } from "react";
 import { useDb } from "../lib/store";
-import { incomePaid, invTotals, monthly, outstanding, viewStatus } from "../lib/calc";
+import { incomePaid, invTotals, monthly, outstanding, usesVat, viewStatus } from "../lib/calc";
 import { pausalState } from "../lib/pausal";
-import { daysBetween, fmtDate, money, today } from "../lib/format";
+import { hasDeadlines, profitState } from "../lib/taxes";
+import { isCompany } from "../lib/entity";
+import { count, days, daysBetween, fmtDate, money, today } from "../lib/format";
 import { Avatar, Bar, Button, Empty, Icon, Money, Page, StatusBadge, useNav } from "../ui";
-import { MonthChart } from "../ui/Chart";
+import { MonthChart, Legend } from "../ui/Chart";
+import { Deadlines, VatCard } from "../ui/tax";
 
 export default function Dashboard() {
   const db = useDb();
@@ -13,6 +16,8 @@ export default function Dashboard() {
   const month = new Date().getMonth();
   const o = useMemo(() => outstanding(db), [db]);
   const ps = useMemo(() => pausalState(db, year), [db, year]);
+  const company = isCompany(db);
+  const profit = useMemo(() => (company ? profitState(db, year) : null), [db, year, company]);
   const paid = useMemo(() => incomePaid(db, year), [db, year]);
   const m = useMemo(() => monthly(db, year, "issued"), [db, year]);
   const t = today();
@@ -26,7 +31,7 @@ export default function Dashboard() {
 
   return (
     <Page
-      title={`${hello}, ${first}`}
+      title={company ? hello : `${hello}, ${first}`}
       actions={
         <>
           <Button icon="receipt" onClick={() => nav({ page: "expenses" })}>Náklad</Button>
@@ -39,43 +44,41 @@ export default function Dashboard() {
           <div className="empty-icon" style={{ margin: 0 }}><Icon name="folder" size={22} /></div>
           <div className="grow">
             <b>Začni načtením svých dosavadních faktur</b>
-            <div className="muted small">Appka přečte PDF ve složkách roků, doplní odběratele z ARES a spočítá, kolik ti letos zbývá do limitu paušálu.</div>
+            <div className="muted small">Appka přečte PDF ve složkách roků, doplní odběratele z ARES a {company ? "dopočítá výnosy firmy" : db.pausal.enabled ? "spočítá, kolik ti letos zbývá do limitu paušálu" : "dopočítá příjmy"}.</div>
           </div>
           <Button variant="primary" icon="refresh" onClick={() => nav({ page: "folder" })}>Načíst ze složky</Button>
         </div>
       )}
-      <div className="grid g4">
-        <div className="card stat">
-          <div className="stat-label"><i className="dot" style={{ background: "var(--green)" }} />Přijato v roce {year}</div>
-          <div className="stat-value"><Money value={paid} whole /></div>
-          <div className="stat-sub">podle data úhrady</div>
-        </div>
-        <div className="card stat">
-          <div className="stat-label"><i className="dot" style={{ background: "#e3a21a" }} />Čeká na platbu</div>
-          <div className="stat-value"><Money value={o.open} whole /></div>
-          <div className="stat-sub">{o.openCount} {o.openCount === 1 ? "faktura" : o.openCount >= 2 && o.openCount <= 4 ? "faktury" : "faktur"} ve splatnosti</div>
-        </div>
-        <div className="card stat">
-          <div className="stat-label"><i className="dot" style={{ background: "var(--red)" }} />Po splatnosti</div>
-          <div className="stat-value" style={o.overdue > 0 ? { color: "var(--red)" } : undefined}><Money value={o.overdue} whole /></div>
-          <div className="stat-sub">{o.overdueCount ? `${o.overdueCount}× je potřeba připomenout` : "všechno v pořádku"}</div>
-        </div>
-        <div className="card stat">
-          <div className="stat-label"><i className="dot" style={{ background: "var(--accent)" }} />Vystaveno tento měsíc</div>
-          <div className="stat-value"><Money value={m.income[month]!} whole /></div>
-          <div className="stat-sub">{month > 0 ? `minulý měsíc ${money(m.income[month - 1]!, "CZK", { whole: true })}` : "první měsíc roku"}</div>
-        </div>
+      <div className="card stats">
+        {profit ? (
+          <>
+            <Stat label={`Výnosy ${year}`} sub={usesVat(db) ? "vystavené faktury bez DPH" : "vystavené faktury"} value={profit.revenue} />
+            <Stat label={profit.afterTax < 0 ? "Ztráta" : "Čistý zisk"} sub={profit.tax ? `po odhadu daně ${money(profit.tax, "CZK", { whole: true })}` : "po odečtení nákladů"} value={profit.afterTax} tone={profit.afterTax < 0 ? "red" : undefined} />
+          </>
+        ) : (
+          <>
+            <Stat label={`Přijato v roce ${year}`} sub="podle data úhrady" value={paid} />
+            <Stat label="Vystaveno tento měsíc" sub={month > 0 ? `minulý měsíc ${money(m.income[month - 1]!, "CZK", { whole: true })}` : "první měsíc roku"} value={m.income[month]!} />
+          </>
+        )}
+        <Stat label="Čeká na platbu" sub={`${count(o.openCount, "faktura", "faktury", "faktur")} ve splatnosti`} value={o.open} />
+        <Stat label="Po splatnosti" sub={o.overdueCount ? `${count(o.overdueCount, "faktura", "faktury", "faktur")} k připomenutí` : "všechno v pořádku"} value={o.overdue} tone={o.overdue > 0 ? "red" : undefined} />
       </div>
 
       <div className="grid" style={{ gridTemplateColumns: "minmax(0,1.55fr) minmax(0,1fr)" }}>
         <div className="card">
           <div className="card-head">
-            <h2>Fakturace {year}</h2>
-            <button className="link" onClick={() => nav({ page: "stats" })}>Statistiky</button>
+            <h2>{company ? "Výnosy a náklady" : "Fakturace"} {year}</h2>
+            <div className="row" style={{ gap: 16 }}>{company && <Legend income="Výnosy" expense="Náklady" />}<button className="link" onClick={() => nav({ page: "stats" })}>Statistiky</button></div>
           </div>
-          <div className="card-body"><MonthChart income={m.income} year={year} /></div>
+          <div className="card-body"><MonthChart income={m.income} expense={company ? m.expense : undefined} year={year} height={214} /></div>
         </div>
-        {db.pausal.enabled ? (
+        {hasDeadlines(db) && !db.pausal.enabled ? (
+          <div className="card">
+            <div className="card-head"><h2>Nejbližší termíny</h2><button className="link" onClick={() => nav({ page: "taxes" })}>{company ? "Daně firmy" : "Daně"}</button></div>
+            <Deadlines limit={4} />
+          </div>
+        ) : db.pausal.enabled ? (
           <div className="card">
             <div className="card-head">
               <h2>Paušální režim</h2>
@@ -100,10 +103,7 @@ export default function Dashboard() {
             </div>
           </div>
         ) : (
-          <div className="card">
-            <div className="card-head"><h2>Poslední aktivita</h2></div>
-            <Activity />
-          </div>
+          <VatCard year={year} />
         )}
       </div>
 
@@ -123,7 +123,7 @@ export default function Dashboard() {
                   <Avatar name={i.client.name} />
                   <div className="grow">
                     <div className="ellipsis" style={{ fontWeight: 600 }}>{i.client.name || "Bez odběratele"}</div>
-                    <div className="small muted">{i.number || "koncept"} · {i.status === "draft" ? "rozpracováno" : d < 0 ? `${-d} dní po splatnosti` : d === 0 ? "splatná dnes" : `splatná za ${d} dní`}</div>
+                    <div className="small muted">{i.number || "koncept"} · {i.status === "draft" ? "rozpracováno" : d < 0 ? `${days(-d)} po splatnosti` : d === 0 ? "splatná dnes" : `splatná za ${days(d)}`}</div>
                   </div>
                   <StatusBadge status={viewStatus(db, i)} />
                   <div className="num right" style={{ width: 110, fontWeight: 620 }}>{money(invTotals(db, i).remaining, i.currency)}</div>
@@ -138,6 +138,16 @@ export default function Dashboard() {
         </div>
       </div>
     </Page>
+  );
+}
+
+function Stat({ label, sub, value, tone }: { label: string; sub: string; value: number; tone?: "red" }) {
+  return (
+    <div className="stat">
+      <div className="stat-label">{label}</div>
+      <div className="stat-value" style={tone ? { color: "var(--red)" } : undefined}><Money value={value} whole /></div>
+      <div className="stat-sub">{sub}</div>
+    </div>
   );
 }
 

@@ -26,10 +26,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          # Na Macy s Apple Silicon se u GitHubu dlouho čeká, appka pro ně se proto sestavuje na Intelu.
+          - os: macos-26-intel
             name: macos
+            target: aarch64-apple-darwin
           - os: windows-latest
             name: windows
+            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +41,8 @@ jobs:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -47,22 +52,22 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Sestavení
-        run: npm run tauri build
+        run: npm run tauri build -- --target ${{ matrix.target }}
       - name: Zip pro aktualizace (macOS)
         if: runner.os == 'macOS'
         run: |
-          app="src-tauri/target/release/bundle/macos/Freekturoid.app"
+          app="src-tauri/target/${{ matrix.target }}/release/bundle/macos/Freekturoid.app"
           codesign --verify --deep --strict "$app"
-          ditto -c -k --keepParent "$app" "src-tauri/target/release/bundle/macos/Freekturoid-mac.zip"
+          ditto -c -k --keepParent "$app" "src-tauri/target/${{ matrix.target }}/release/bundle/macos/Freekturoid-mac.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: bundle-${{ matrix.name }}
           if-no-files-found: error
           retention-days: 3
           path: |
-            src-tauri/target/release/bundle/dmg/*.dmg
-            src-tauri/target/release/bundle/macos/*-mac.zip
-            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*-mac.zip
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe
 
   publish:
     needs: build

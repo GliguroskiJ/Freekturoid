@@ -16,7 +16,7 @@ const L = {
     subtotal: "Celkem bez DPH", vatTotal: "DPH", toPay: "Celkem k úhradě", paid: "Uhrazeno", remaining: "Zbývá uhradit",
     notPayer: "Neplátce DPH", identified: "Identifikovaná osoba k DPH", qr: "QR Platba", order: "Objednávka",
     alreadyPaid: "Neplaťte, již uhrazeno.", page: "Strana", rate: "Kurz", proformaNote: "Toto není daňový doklad.",
-    creditRef: "Opravný doklad k faktuře",
+    creditRef: "Opravný doklad k faktuře", reverse: "Daň odvede zákazník.",
   },
   en: {
     invoice: "Invoice", proforma: "Proforma invoice", credit: "Credit note", creditNoVat: "Credit note",
@@ -27,7 +27,7 @@ const L = {
     subtotal: "Subtotal", vatTotal: "VAT", toPay: "Total due", paid: "Paid", remaining: "Balance due",
     notPayer: "Not a VAT payer", identified: "Identified person for VAT", qr: "QR payment", order: "Order",
     alreadyPaid: "Do not pay, already settled.", page: "Page", rate: "Exchange rate", proformaNote: "This is not a tax document.",
-    creditRef: "Credit note for invoice",
+    creditRef: "Credit note for invoice", reverse: "Reverse charge: VAT to be accounted for by the recipient.",
   },
 } as const;
 
@@ -59,6 +59,7 @@ export interface InvoiceView {
   title: string;
   number: string;
   logo: string;
+  color: string;
   supplier: PartyView;
   customer: PartyView;
   note: string;
@@ -80,7 +81,8 @@ export interface InvoiceView {
 export function invoiceView(db: Db, inv: Invoice): InvoiceView {
   const l = L[inv.language];
   const c = db.company;
-  const withVat = usesVat(db);
+  const payer = usesVat(db);
+  const withVat = payer && !inv.reverseCharge;
   const { acc, iban, qr, t } = paymentInfo(db, inv);
   const m = (n: number) => money(n, inv.currency, { lang: inv.language });
   const related = inv.relatedId ? db.invoices.find((i) => i.id === inv.relatedId) : null;
@@ -100,13 +102,13 @@ export function invoiceView(db: Db, inv: Invoice): InvoiceView {
 
   const dates: KV[] = [
     [l.issued, fmtDate(inv.issueDate, inv.language)],
-    ...(withVat && inv.type !== "proforma" ? [[l.tax, fmtDate(inv.taxDate, inv.language)] as KV] : []),
+    ...(payer && inv.type !== "proforma" ? [[l.tax, fmtDate(inv.taxDate, inv.language)] as KV] : []),
     [l.due, fmtDate(inv.dueDate, inv.language)],
     ...(inv.orderNumber ? [[l.order, inv.orderNumber] as KV] : []),
   ];
 
   const lines = inv.lines.filter((ln) => ln.name.trim() || ln.unitPrice);
-  const simple = !withVat && lines.every((ln) => ln.qty === 1);
+  const simple = !payer && lines.every((ln) => ln.qty === 1);
   const head = simple ? [l.item, l.amount] : withVat ? [l.item, l.qty, l.price, l.vat, l.total] : [l.item, l.qty, l.price, l.total];
   const rows = lines.map((ln) => {
     const sum = m(Math.round(ln.qty * ln.unitPrice * 100) / 100);
@@ -121,6 +123,8 @@ export function invoiceView(db: Db, inv: Invoice): InvoiceView {
   if (withVat) {
     sums.push([l.subtotal, m(t.subtotal)]);
     for (const r of t.byRate) sums.push([`${l.vatTotal} ${r.rate} %`, m(r.vat)]);
+    // daň musí být na dokladu v cizí měně uvedená i v korunách
+    if (foreign && t.vat) sums.push([`${l.vatTotal} (CZK)`, money(t.vat * inv.exchangeRate, "CZK", { lang: inv.language })]);
   }
   if (t.paid > 0) {
     sums.push([l.total, m(t.total)]);
@@ -135,6 +139,7 @@ export function invoiceView(db: Db, inv: Invoice): InvoiceView {
     title: docTitle(db, inv),
     number: inv.number,
     logo: c.logo,
+    color: /^#[0-9a-f]{6}$/i.test(c.docColor) ? c.docColor : INK,
     supplier: {
       title: l.supplier, name: c.name, address: address(c), ids: ids(c),
       flag: c.vatMode === "none" ? l.notPayer : c.vatMode === "identified" ? l.identified : "",
@@ -150,6 +155,7 @@ export function invoiceView(db: Db, inv: Invoice): InvoiceView {
     paidNote: t.remaining <= 0 && t.paid > 0 ? l.alreadyPaid : "",
     footerNote: inv.footerNote,
     legal: [
+      inv.reverseCharge ? l.reverse : "",
       c.registration,
       inv.type === "proforma" ? l.proformaNote : "",
       foreign && inv.exchangeRate !== 1 ? `${l.rate}: 1 ${inv.currency} = ${num(inv.exchangeRate)} CZK` : "",
@@ -201,7 +207,7 @@ export function buildDocDefinition(db: Db, inv: Invoice): any {
   const party = (p: PartyView) => ({
     width: COL,
     stack: [
-      { canvas: [{ type: "line", x1: 0, y1: 0, x2: 12, y2: 0, lineWidth: 1, lineColor: INK }] },
+      { canvas: [{ type: "line", x1: 0, y1: 0, x2: 12, y2: 0, lineWidth: 1, lineColor: v.color }] },
       { text: p.title.toUpperCase(), fontSize: 7.5, color: MUTED, characterSpacing: 0.3, margin: [0, 9, 0, 13] },
       { text: p.name || "—", bold: true, fontSize: 10, margin: [0, 0, 0, 4] },
       { text: p.address.join("\n"), color: MUTED, lineHeight: 1.35 },
@@ -239,7 +245,7 @@ export function buildDocDefinition(db: Db, inv: Invoice): any {
           {
             width: COL,
             stack: [
-              { canvas: [{ type: "line", x1: 0, y1: 0, x2: COL, y2: 0, lineWidth: 1.6, lineColor: INK }] },
+              { canvas: [{ type: "line", x1: 0, y1: 0, x2: COL, y2: 0, lineWidth: 1.6, lineColor: v.color }] },
               { text: [{ text: `${v.title} `, bold: true }, { text: v.number || "", bold: true, color: MUTED }], fontSize: 15, margin: [0, 9, 0, 0] },
             ],
           },
@@ -277,7 +283,7 @@ export function buildDocDefinition(db: Db, inv: Invoice): any {
             width: totalW,
             stack: [
               v.sums.length ? { table: { widths: ["*", "auto"], body: v.sums.map(([k, val]) => [{ text: k, color: MUTED }, { text: val, alignment: "right" }]) }, layout: noLines, margin: [0, 0, 0, 8] } : null,
-              { canvas: [{ type: "line", x1: 0, y1: 0, x2: totalW, y2: 0, lineWidth: 1, lineColor: INK }] },
+              { canvas: [{ type: "line", x1: 0, y1: 0, x2: totalW, y2: 0, lineWidth: 1, lineColor: v.color }] },
               {
                 columns: [
                   { text: v.totalLabel, color: MUTED, margin: [0, 5, 0, 0], width: "*" },

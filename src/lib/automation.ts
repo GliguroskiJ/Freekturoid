@@ -1,11 +1,12 @@
 import type { Interval } from "./types";
 import { backend } from "./backend";
 import { applyMovements, fioFetch, fioRange } from "./bank";
-import { invTotals, nextNumber } from "./calc";
+import { invTotals, nextNumber, usesVat, vatFromGross } from "./calc";
 import { cnbRate } from "./lookup";
 import { imapDate, parseBankMail } from "./bankmail";
-import { addDays, addMonths, daysBetween, money, today, uid } from "./format";
-import { getDb, getState, log, update } from "./store";
+import { addDays, addMonths, count, daysBetween, fmtDate, money, plural, today, uid } from "./format";
+import { getDb, getState, log, track, update } from "./store";
+import { upcoming } from "./taxes";
 import { invoiceFromRecurring, issue, savePdf, sendInvoiceMail, smtpReady } from "./docs";
 
 export function advance(date: string, interval: Interval): string {
@@ -43,7 +44,7 @@ export async function runRecurring(): Promise<number> {
             id: uid(), number: nextNumber(db.numbering.expense, r.nextDate, db.expenses.map((e) => e.number)),
             supplierId: r.contactId, supplierName: db.contacts.find((c) => c.id === r.contactId)?.name || r.name,
             description: r.name, category: r.category, issueDate: r.nextDate, dueDate: addDays(r.nextDate, r.dueDays),
-            paidDate: null, amount: r.amount, vatAmount: 0, currency: r.currency, exchangeRate: rates.get(r.currency) ?? 1,
+            paidDate: null, amount: r.amount, vatAmount: usesVat(db) ? vatFromGross(r.amount, r.vatRate || 0) : 0, currency: r.currency, exchangeRate: rates.get(r.currency) ?? 1,
             vs: "", taxDeductible: true, tags: [], attachments: [], note: "", recurringId: r.id, createdAt: new Date().toISOString(),
           });
           log(db, `Pravidelný náklad zapsán (${r.name})`);
@@ -57,7 +58,7 @@ export async function runRecurring(): Promise<number> {
     await savePdf(c.id).catch(() => {});
     if (c.autoSend && smtpReady()) await sendInvoiceMail(c.id, "invoice").catch(() => {});
   }
-  if (created.length) backend.notify("Pravidelné faktury", `Vystaveno ${created.length} ${created.length === 1 ? "faktura" : "faktur"}.`);
+  if (created.length) backend.notify("Pravidelné faktury", `${plural(created.length, "Vystavena", "Vystaveny", "Vystaveno")} ${count(created.length, "faktura", "faktury", "faktur")}.`);
   return created.length;
 }
 
@@ -75,26 +76,27 @@ export async function runBankCheck(manual = false): Promise<{ paid: number; move
   }
   bankBusy = true;
   try {
-    const { from, to } = fioRange(getDb().bank.lastCheck);
-    const all: import("./types").BankMovement[] = [];
-    for (const a of accounts) all.push(...(await fioFetch(local.fioTokens[a.id]!, a.id, from, to)));
-    if (mail) {
-      const mails = await backend.imapFetch({ host: mail.host, port: mail.port, username: mail.username, password: mail.password, from: mail.from, since: imapDate(from) });
-      const accId = mail.accountId || getDb().bankAccounts[0]?.id || "";
-      for (const m of mails) {
-        const mv = parseBankMail(m, accId);
-        if (mv) all.push(mv);
+    return await track(async () => {
+      const { from, to } = fioRange(getDb().bank.lastCheck);
+      const all: import("./types").BankMovement[] = [];
+      for (const a of accounts) all.push(...(await fioFetch(local.fioTokens[a.id]!, a.id, from, to)));
+      if (mail) {
+        const mails = await backend.imapFetch({ host: mail.host, port: mail.port, username: mail.username, password: mail.password, from: mail.from, since: imapDate(from) });
+        const accId = mail.accountId || getDb().bankAccounts[0]?.id || "";
+        for (const m of mails) {
+          const mv = parseBankMail(m, accId);
+          if (mv) all.push(mv);
+        }
       }
-    }
-    let paid: ReturnType<typeof applyMovements>["paid"] = [];
-    let movements = 0;
-    update((db) => {
-      const r = applyMovements(db, all);
-      paid = r.paid;
-      movements = r.newMovements;
-      db.bank.lastCheck = new Date().toISOString();
-      for (const p of r.paid)
-        log(db, p.full ? `Faktura ${p.invoice.number} zaplacena (${money(p.movement.amount, p.movement.currency)})` : `Částečná úhrada faktury ${p.invoice.number} (${money(p.movement.amount, p.movement.currency)})`, "paid");
+      let paid: ReturnType<typeof applyMovements>["paid"] = [];
+      let movements = 0;
+      update((db) => {
+        const r = applyMovements(db, all);
+        paid = r.paid;
+        movements = r.newMovements;
+        db.bank.lastCheck = new Date().toISOString();
+        for (const p of r.paid)
+          log(db, p.full ? `Faktura ${p.invoice.number} zaplacena (${money(p.movement.amount, p.movement.currency)})` : `Částečná úhrada faktury ${p.invoice.number} (${money(p.movement.amount, p.movement.currency)})`, "paid");
     });
     for (const p of paid) {
       backend.notify(
@@ -105,6 +107,7 @@ export async function runBankCheck(manual = false): Promise<{ paid: number; move
       if (p.full && getDb().reminders.thankYou && smtpReady() && p.invoice.client.email) sendInvoiceMail(p.invoice.id, "thanks").catch(() => {});
     }
     return { paid: paid.length, movements };
+    });
   } finally {
     bankBusy = false;
   }
@@ -136,22 +139,42 @@ export async function runReminders(): Promise<number> {
   return sent;
 }
 
+/** Tři dny před daňovým termínem pošle jedno upozornění. */
+export function runDeadlineNotices() {
+  const due = upcoming(getDb(), today(), 3).filter((d) => !getDb().taxes.notified.includes(d.id));
+  if (!due.length) return;
+  for (const d of due) backend.notify(d.title, `Termín je ${fmtDate(d.date)}${d.amount && d.amount > 0 ? `, k zaplacení ${money(d.amount, "CZK", { whole: true })}` : ""}.`);
+  update((db) => { db.taxes.notified.push(...due.map((d) => d.id)); });
+}
+
+let ticking = false;
+/** Všechny pravidelné úlohy pro právě otevřenou firmu. */
+export async function runAll() {
+  if (ticking) return;
+  ticking = true;
+  try {
+    await track(async () => {
+      await runRecurring().catch(() => {});
+      if (getDb().bank.autoCheck) await runBankCheck().catch(() => {});
+      await runReminders().catch(() => {});
+      runDeadlineNotices();
+    });
+  } finally {
+    ticking = false;
+  }
+}
+
 let started = false;
+let last = 0;
 export function startAutomation() {
+  setTimeout(() => { last = Date.now(); runAll(); }, 2500);
   if (started) return;
   started = true;
-  const tick = async () => {
-    await runRecurring().catch(() => {});
-    if (getDb().bank.autoCheck) await runBankCheck().catch(() => {});
-    await runReminders().catch(() => {});
-  };
-  setTimeout(tick, 2500);
-  let last = Date.now();
   setInterval(() => {
     const every = Math.max(2, getDb().bank.intervalMinutes) * 60000;
     if (Date.now() - last >= every) {
       last = Date.now();
-      tick();
+      runAll();
     }
   }, 30000);
 }

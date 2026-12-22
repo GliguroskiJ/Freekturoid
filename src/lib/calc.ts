@@ -14,7 +14,8 @@ export function lineTotal(l: Line): number {
   return round2(l.qty * l.unitPrice);
 }
 
-export function totals(inv: Pick<Invoice, "lines" | "payments">, withVat: boolean): Totals {
+export function totals(inv: Pick<Invoice, "lines" | "payments" | "reverseCharge">, vatPayer: boolean): Totals {
+  const withVat = vatPayer && !inv.reverseCharge;
   const map = new Map<number, number>();
   for (const l of inv.lines) map.set(withVat ? l.vatRate : 0, (map.get(withVat ? l.vatRate : 0) || 0) + lineTotal(l));
   const byRate = [...map.entries()]
@@ -27,6 +28,9 @@ export function totals(inv: Pick<Invoice, "lines" | "payments">, withVat: boolea
   return { subtotal, vat, total, byRate, paid, remaining: round2(total - paid) };
 }
 
+/** Daň obsažená v částce včetně DPH. */
+export const vatFromGross = (gross: number, rate: number) => round2((gross * rate) / (100 + rate));
+
 export const usesVat = (db: Db) => db.company.vatMode === "payer";
 export const invTotals = (db: Db, inv: Invoice) => totals(inv, usesVat(db));
 
@@ -36,7 +40,8 @@ export function viewStatus(db: Db, inv: Invoice): ViewStatus {
   if (inv.status === "draft") return "draft";
   if (inv.status === "cancelled") return "cancelled";
   if (inv.status === "paid") return "paid";
-  if (inv.dueDate < today()) return "overdue";
+  // opravný doklad nikdo neplatí, takže nemůže být po splatnosti
+  if (inv.type !== "credit" && inv.dueDate < today()) return "overdue";
   const t = invTotals(db, inv);
   if (t.paid > 0 && t.remaining > 0) return "partial";
   return "open";
@@ -57,6 +62,9 @@ export const TYPE_LABEL: Record<DocType, string> = {
   credit: "Opravný doklad",
 };
 
+// Pořadí je až poslední skupina N, aby šlo mít písmeno N i na začátku řady (NYYYYNNN).
+const COUNTER = /N+(?!.*N)/;
+
 /** Vzor číselné řady: YYYY, YY, MM a N… (počet N = počet číslic pořadí). */
 export function formatNumber(pattern: string, date: string, counter: number): string {
   const y = date.slice(0, 4);
@@ -65,7 +73,7 @@ export function formatNumber(pattern: string, date: string, counter: number): st
     .replace(/YYYY/g, y)
     .replace(/YY/g, y.slice(2))
     .replace(/MM/g, m)
-    .replace(/N+/g, (n) => String(counter).padStart(n.length, "0"));
+    .replace(COUNTER, (n) => String(counter).padStart(n.length, "0"));
 }
 
 function patternRegex(pattern: string, date: string): RegExp {
@@ -76,7 +84,7 @@ function patternRegex(pattern: string, date: string): RegExp {
     .replace(/YYYY/g, y)
     .replace(/YY/g, y.slice(2))
     .replace(/MM/g, m)
-    .replace(/N+/g, "(\\d+)");
+    .replace(COUNTER, "(\\d+)");
   return new RegExp("^" + esc + "$");
 }
 
@@ -113,7 +121,7 @@ export function incomePaid(db: Db, year: number): number {
   return round2(s);
 }
 
-/** Vystavené doklady podle DUZP (obrat pro DPH). */
+/** Vystavené doklady podle DUZP bez DPH (obrat pro DPH, výnosy firmy). */
 export function incomeIssued(db: Db, year: number): number {
   let s = 0;
   for (const i of db.invoices) {
@@ -124,6 +132,15 @@ export function incomeIssued(db: Db, year: number): number {
   return round2(s);
 }
 
+/** Podíl částky bez DPH, kterým se přepočítá úhrada na čistý příjem. */
+const netShare = (db: Db, i: Invoice) => {
+  const t = invTotals(db, i);
+  return t.total ? t.subtotal / t.total : 1;
+};
+
+/** Náklad bez DPH, kterou si plátce odečte. */
+export const expenseNet = (db: Db, e: Expense) => round2((e.amount - (usesVat(db) ? e.vatAmount : 0)) * (e.exchangeRate || 1));
+
 /** Vystavené a dosud neuhrazené (výhled). */
 export function outstanding(db: Db): { open: number; overdue: number; openCount: number; overdueCount: number } {
   const t = today();
@@ -131,6 +148,7 @@ export function outstanding(db: Db): { open: number; overdue: number; openCount:
   for (const i of db.invoices) {
     if (i.status !== "open") continue;
     const rem = czk(invTotals(db, i).remaining, i.exchangeRate);
+    if (i.type === "credit") { open += rem; continue; }
     if (i.dueDate < t) { overdue += rem; overdueCount++; } else { open += rem; openCount++; }
   }
   return { open: round2(open), overdue: round2(overdue), openCount, overdueCount };
@@ -140,7 +158,7 @@ export function expensesTotal(db: Db, year: number, by: "issued" | "paid" = "iss
   let s = 0;
   for (const e of db.expenses) {
     const d = by === "paid" ? e.paidDate : e.issueDate;
-    if (d && yearOf(d) === year) s += czk(e.amount, e.exchangeRate);
+    if (d && yearOf(d) === year) s += expenseNet(db, e);
   }
   for (const h of db.history) if (h.counts && h.kind === "expense" && h.year === year) s += h.amount;
   return round2(s);
@@ -148,16 +166,17 @@ export function expensesTotal(db: Db, year: number, by: "issued" | "paid" = "iss
 
 export type StatBasis = "issued" | "paid" | "tax";
 
+/** Příjmy a výdaje po měsících. U plátce DPH jsou všechny částky bez DPH. */
 export function monthly(db: Db, year: number, basis: StatBasis): { income: number[]; expense: number[] } {
   const income = Array(12).fill(0) as number[];
   const expense = Array(12).fill(0) as number[];
   for (const i of db.invoices) {
     if (i.status === "cancelled" || i.status === "draft") continue;
     if (basis === "paid") {
-      for (const p of i.payments) if (yearOf(p.date) === year) income[Number(p.date.slice(5, 7)) - 1] += czk(p.amount, i.exchangeRate);
+      for (const p of i.payments) if (yearOf(p.date) === year) income[Number(p.date.slice(5, 7)) - 1] += czk(p.amount * netShare(db, i), i.exchangeRate);
     } else if (i.type !== "proforma") {
       const d = basis === "tax" ? i.taxDate : i.issueDate;
-      if (yearOf(d) === year) income[Number(d.slice(5, 7)) - 1] += czk(invTotals(db, i).total, i.exchangeRate);
+      if (yearOf(d) === year) income[Number(d.slice(5, 7)) - 1] += czk(invTotals(db, i).subtotal, i.exchangeRate);
     }
   }
   for (const h of db.history) {
@@ -167,7 +186,7 @@ export function monthly(db: Db, year: number, basis: StatBasis): { income: numbe
   }
   for (const e of db.expenses) {
     const d = basis === "paid" ? e.paidDate : e.issueDate;
-    if (d && yearOf(d) === year) expense[Number(d.slice(5, 7)) - 1] += czk(e.amount, e.exchangeRate);
+    if (d && yearOf(d) === year) expense[Number(d.slice(5, 7)) - 1] += expenseNet(db, e);
   }
   return { income: income.map(round2), expense: expense.map(round2) };
 }
@@ -179,7 +198,7 @@ export function topClients(db: Db, year: number | null): { id: string; name: str
     if (year && yearOf(i.issueDate) !== year) continue;
     const key = i.contactId || i.client.name;
     const cur = map.get(key) || { id: key, name: i.client.name, total: 0, count: 0 };
-    cur.total += czk(invTotals(db, i).total, i.exchangeRate);
+    cur.total += czk(invTotals(db, i).subtotal, i.exchangeRate);
     cur.count++;
     map.set(key, cur);
   }

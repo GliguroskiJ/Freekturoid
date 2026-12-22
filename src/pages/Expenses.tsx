@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import type { Expense } from "../lib/types";
 import { getState, update, useDb } from "../lib/store";
-import { expenseOverdue, nextNumber, years } from "../lib/calc";
+import { expenseOverdue, nextNumber, usesVat, vatFromGross, years } from "../lib/calc";
+import { isCompany } from "../lib/entity";
 import { backend, basename, join } from "../lib/backend";
-import { fmtDate, money, round2, safeFileName, today, uid, yearOf } from "../lib/format";
-import { Button, Empty, Field, Icon, Input, Menu, Modal, NumInput, Page, Seg, Select, Switch, Textarea, useAction } from "../ui";
+import { count, fmtDate, money, round2, safeFileName, today, uid, yearOf } from "../lib/format";
+import { Button, Empty, Field, Icon, Input, Menu, Modal, NumInput, Page, Seg, Select, Switch, Textarea, useAction, useRemove } from "../ui";
 
 type Tab = "all" | "unpaid" | "paid";
 
@@ -14,6 +15,8 @@ export default function Expenses() {
   const [year, setYear] = useState<number>(new Date().getFullYear());
   const [q, setQ] = useState("");
   const [edit, setEdit] = useState<Expense | null>(null);
+  const remove = useRemove();
+  const vat = usesVat(db);
   const blank = (): Expense => ({
     id: uid(), number: "", supplierId: null, supplierName: "", description: "", category: db.categories[0] || "", issueDate: today(), dueDate: today(),
     paidDate: today(), amount: 0, vatAmount: 0, currency: "CZK", exchangeRate: 1, vs: "", taxDeductible: true, tags: [], attachments: [], note: "",
@@ -37,7 +40,7 @@ export default function Expenses() {
       </div>
       <div className="card">
         {shown.length === 0 ? (
-          <Empty icon="receipt" title="Žádné náklady" text="Eviduj přijaté faktury a účtenky včetně příloh. V paušálním režimu nejsou povinné, ale uvidíš díky nim skutečný zisk.">
+          <Empty icon="receipt" title="Žádné náklady" text={isCompany(db) ? "Eviduj přijaté faktury a účtenky včetně příloh. Počítá se z nich zisk firmy, odhad daně a u plátce i odpočet DPH." : db.pausal.enabled ? "Eviduj přijaté faktury a účtenky včetně příloh. V paušálním režimu nejsou povinné, ale uvidíš díky nim skutečný zisk." : "Eviduj přijaté faktury a účtenky včetně příloh. Uvidíš díky nim skutečný zisk."}>
             <Button variant="accent" icon="plus" onClick={() => setEdit(blank())}>Nový náklad</Button>
           </Empty>
         ) : (
@@ -46,19 +49,19 @@ export default function Expenses() {
             <tbody>
               {shown.map((e) => (
                 <tr key={e.id} className="click" onClick={() => setEdit(e)}>
-                  <td><div className="strong">{e.supplierName || "Bez dodavatele"}</div><div className="small muted ellipsis" style={{ maxWidth: 340 }}>{e.description}{e.attachments.length > 0 && ` · ${e.attachments.length} příloha`}</div></td>
+                  <td><div className="strong">{e.supplierName || "Bez dodavatele"}</div><div className="small muted ellipsis" style={{ maxWidth: 340 }}>{e.description}{e.attachments.length > 0 && `${e.description ? ", " : ""}${count(e.attachments.length, "příloha", "přílohy", "příloh")}`}</div></td>
                   <td><span className="tag">{e.category || "—"}</span></td>
                   <td className="num muted">{fmtDate(e.issueDate)}</td>
                   <td><span className={`badge ${e.paidDate ? "paid" : expenseOverdue(e) ? "overdue" : "open"}`}><i className="dot" />{e.paidDate ? "Zaplaceno" : expenseOverdue(e) ? "Po splatnosti" : "K úhradě"}</span></td>
-                  <td className="right num strong">{money(e.amount, e.currency)}</td>
+                  <td className="right num"><div className="strong">{money(e.amount, e.currency)}</div>{vat && e.vatAmount > 0 && <div className="small muted">z toho DPH {money(e.vatAmount, e.currency)}</div>}</td>
                   <td><Menu items={[
                     { label: e.paidDate ? "Označit jako nezaplacený" : "Označit jako zaplacený", icon: "check", onClick: () => update((d) => { const x = d.expenses.find((y) => y.id === e.id); if (x) x.paidDate = x.paidDate ? null : today(); }) },
-                    { label: "Smazat", icon: "trash", danger: true, divider: true, onClick: () => update((d) => { d.expenses = d.expenses.filter((x) => x.id !== e.id); }) },
+                    { label: "Smazat", icon: "trash", danger: true, divider: true, onClick: () => remove("expenses", e.id, "Náklad smazán") },
                   ]} /></td>
                 </tr>
               ))}
             </tbody>
-            <tfoot><tr><td colSpan={4} className="muted">{shown.length} nákladů</td><td className="right num">{money(sum)}</td><td /></tr></tfoot>
+            <tfoot><tr><td colSpan={4} className="muted">{count(shown.length, "náklad", "náklady", "nákladů")}</td><td className="right num">{money(sum)}</td><td /></tr></tfoot>
           </table>
         )}
       </div>
@@ -73,9 +76,12 @@ function ExpenseModal({ expense, onClose }: { expense: Expense; onClose: () => v
   const [e, setE] = useState(expense);
   const set = <K extends keyof Expense>(k: K) => (v: Expense[K]) => setE((p) => ({ ...p, [k]: v }));
   const isNew = !db.expenses.some((x) => x.id === e.id);
+  const vat = usesVat(db);
+  // sazba se neukládá, pozná se z poměru daně a částky
+  const [rate, setRate] = useState(() => (isNew ? (vat ? db.defaults.vatRate : 0) : [0, 21, 12].find((r) => Math.abs(vatFromGross(expense.amount, r) - expense.vatAmount) < 0.02) ?? -1));
   const save = () => {
     update((d) => {
-      const x = { ...e, number: e.number || nextNumber(d.numbering.expense, e.issueDate, d.expenses.map((y) => y.number)) };
+      const x = { ...e, vatAmount: vat ? e.vatAmount : 0, number: e.number || nextNumber(d.numbering.expense, e.issueDate, d.expenses.map((y) => y.number)) };
       const i = d.expenses.findIndex((y) => y.id === e.id);
       if (i >= 0) d.expenses[i] = x; else d.expenses.push(x);
     });
@@ -102,18 +108,25 @@ function ExpenseModal({ expense, onClose }: { expense: Expense; onClose: () => v
       <datalist id="dodavatele">{db.contacts.filter((c) => c.type !== "customer").map((c) => <option key={c.id} value={c.name} />)}</datalist>
       <Field label="Popis"><Input value={e.description} onChange={set("description")} placeholder="Za co to bylo" /></Field>
       <div className="grid g4">
-        <Field label="Částka"><NumInput value={e.amount} onChange={set("amount")} placeholder="0" /></Field>
+        <Field label={vat ? "Částka včetně DPH" : "Částka"}><NumInput value={e.amount} onChange={(n) => setE((p) => ({ ...p, amount: n, vatAmount: rate >= 0 ? vatFromGross(n, rate) : p.vatAmount }))} placeholder="0" /></Field>
         <Field label="Měna"><Select value={e.currency} onChange={set("currency")} options={["CZK", "EUR", "USD", "GBP"].map((c) => ({ value: c, label: c }))} /></Field>
         <Field label="Datum dokladu"><Input type="date" value={e.issueDate} onChange={(v) => v && set("issueDate")(v)} /></Field>
         <Field label="Splatnost"><Input type="date" value={e.dueDate} onChange={(v) => v && set("dueDate")(v)} /></Field>
       </div>
+      {vat && (
+        <div className="grid g4">
+          <Field label="Sazba DPH"><Select value={rate} onChange={(r) => { setRate(r); if (r >= 0) set("vatAmount")(vatFromGross(e.amount, r)); }} options={[{ value: 21, label: "21 %" }, { value: 12, label: "12 %" }, { value: 0, label: "Bez odpočtu" }, { value: -1, label: "Vlastní částka" }]} /></Field>
+          <Field label="DPH k odpočtu"><NumInput value={e.vatAmount} onChange={(n) => { setRate(-1); set("vatAmount")(n); }} placeholder="0" /></Field>
+          <Field label="Základ bez DPH"><div className="readout num">{money(e.amount - e.vatAmount, e.currency)}</div></Field>
+        </div>
+      )}
       {e.currency !== "CZK" && <Field label={`Kurz (1 ${e.currency} v Kč)`} style={{ maxWidth: 200 }}><NumInput value={e.exchangeRate} onChange={set("exchangeRate")} /></Field>}
       <div className="grid g3">
         <Field label="Variabilní symbol" hint="Pro spárování odchozí platby"><Input value={e.vs} onChange={set("vs")} /></Field>
         <Field label="Zaplaceno dne"><Input type="date" value={e.paidDate || ""} onChange={(v) => set("paidDate")(v || null)} /></Field>
         <Field label="Štítky"><Input value={e.tags.join(", ")} onChange={(v) => set("tags")(v.split(",").map((s) => s.trim()).filter(Boolean))} /></Field>
       </div>
-      <div className="row between"><div><b>Daňově uznatelný</b><div className="small muted">Jen pro tvůj přehled.</div></div><Switch on={e.taxDeductible} onChange={set("taxDeductible")} /></div>
+      <div className="row between"><div><b>Daňově uznatelný</b><div className="small muted">{isCompany(db) ? "Neuznatelný náklad nesnižuje základ daně." : "Jen pro tvůj přehled."}</div></div><Switch on={e.taxDeductible} onChange={set("taxDeductible")} /></div>
       <Field label="Poznámka"><Textarea rows={2} value={e.note} onChange={set("note")} /></Field>
       <div className="col" style={{ gap: 6 }}>
         <div className="label">Přílohy</div>

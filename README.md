@@ -1,13 +1,17 @@
 # Freekturoid
 
-Desktopová fakturace pro OSVČ. Běží lokálně na macOS a Windows, data drží ve tvé složce s fakturami.
+Desktopová fakturace pro OSVČ a firmy. Běží lokálně na macOS a Windows, data drží ve tvé složce s fakturami.
 
 ## Co umí
 
 - Faktury, zálohové faktury a opravné doklady, koncepty, duplikace, číselné řady
 - PDF s QR platbou, export ISDOC, čeština i angličtina, cizí měny s kurzem ČNB
 - Kontakty s doplněním z ARES, ověření DIČ ve VIES, statistiky podle klienta
-- Hlídání pásma paušálního režimu a hranice obratu pro DPH
+- Podle IČO pozná z ARES, jestli jde o OSVČ, nebo o firmu, a podle toho ukazuje, co je potřeba
+- OSVČ: hlídání pásma paušálního režimu a hranice obratu pro DPH
+- Firma: odhad zisku a daně z příjmů, daňové termíny s upozorněním, zápis v rejstříku na faktuře
+- Plátci DPH: přehled daně po obdobích, přenesená daňová povinnost, DPH u nákladů
+- Víc firem a živností v jedné appce, každá s vlastní složkou
 - Automatická kontrola plateb: e-mailová avíza z banky (Air Bank a další) nebo Fio API
 - Pravidelné faktury a náklady, automatické upomínky, odesílání e-mailem přes vlastní SMTP
 - Evidence nákladů s přílohami, ceník, statistiky příjmů a výdajů

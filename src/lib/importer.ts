@@ -2,9 +2,9 @@ import type { Db, Invoice } from "./types";
 import { backend, basename, type Entry } from "./backend";
 import { parseAmount } from "./bankmail";
 import { aresByIco } from "./lookup";
-import { toISO, today, uid } from "./format";
+import { round2, toISO, today, uid } from "./format";
 import { draftInvoice } from "./docs";
-import { vsFromNumber } from "./calc";
+import { usesVat, vatFromGross, vsFromNumber } from "./calc";
 
 export interface Candidate {
   path: string;
@@ -14,6 +14,8 @@ export interface Candidate {
   issueDate: string;
   dueDate: string;
   amount: number;
+  /** Sazba DPH obsažená v částce (u neplátce 0). */
+  vatRate: number;
   clientName: string;
   clientIco: string;
   description: string;
@@ -77,6 +79,13 @@ export function parseInvoiceText(text: string, fileName: string, ownIco: string)
   return { amount, issueDate: issue, dueDate: due, number, icos, description: desc };
 }
 
+/** Sazba DPH podle textu faktury. Přenesená daňová povinnost je bez daně. */
+export function guessVatRate(text: string, fallback: number): number {
+  if (/daň odvede zákazník|reverse charge/i.test(text)) return 0;
+  const has = (r: number) => new RegExp(`(?:^|\\D)${r}\\s?%`).test(text);
+  return has(21) ? 21 : has(12) ? 12 : fallback;
+}
+
 export interface ScanResult {
   candidates: Candidate[];
   skipped: number;
@@ -126,7 +135,7 @@ export async function scanFolder(db: Db, dataDir: string, onProgress?: (done: nu
     const issueDate = r.issueDate || toISO(new Date(p.modified));
     const dueDate = r.dueDate && r.dueDate >= issueDate ? r.dueDate : issueDate;
     out.push({
-      path: p.path, file: basename(p.path), year: p.year, number: r.number, issueDate, dueDate, amount: r.amount,
+      path: p.path, file: basename(p.path), year: p.year, number: r.number, issueDate, dueDate, amount: r.amount, vatRate: usesVat(db) ? guessVatRate(text, db.defaults.vatRate) : 0,
       clientName, clientIco: ico, description: r.description, paid: dueDate < today(), include: r.amount > 0,
       note: r.amount > 0 ? "" : "Částku se nepodařilo přečíst",
     });
@@ -161,7 +170,7 @@ export async function importCandidates(db: Db, list: Candidate[]): Promise<numbe
     Object.assign(inv, {
       number: c.number, vs: vsFromNumber(c.number), status: c.paid ? "paid" : "open", issueDate: c.issueDate, taxDate: c.issueDate,
       dueDate: c.dueDate, note: "", footerNote: "", imported: true, pdfPath: c.path,
-      lines: [{ id: uid(), name: c.description || "Služby dle faktury", qty: 1, unit: "", unitPrice: c.amount, vatRate: 0 }],
+      lines: [{ id: uid(), name: c.description || "Služby dle faktury", qty: 1, unit: "", unitPrice: round2(c.amount - vatFromGross(c.amount, c.vatRate)), vatRate: c.vatRate }],
       payments: c.paid ? [{ id: uid(), date: c.dueDate, amount: c.amount, source: "manual" }] : [],
     } satisfies Partial<Invoice>);
     if (!contact) inv.client.name = c.clientName || "Neznámý odběratel";

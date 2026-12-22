@@ -7,7 +7,7 @@ import { parseBankMail } from "../lib/bankmail";
 import { invTotals } from "../lib/calc";
 import { fmtDate, money } from "../lib/format";
 import { backend } from "../lib/backend";
-import { Button, Empty, Field, Icon, Input, Menu, Modal, NumInput, Page, Select, Setting, Switch, Textarea, useAction, useNav, useToast } from "../ui";
+import { Button, Empty, Field, Icon, Input, Menu, Modal, NumInput, Page, Select, Setting, Switch, Textarea, useAction, useNav, useRemove, useToast } from "../ui";
 
 export default function Bank() {
   const db = useDb();
@@ -15,6 +15,7 @@ export default function Bank() {
   const nav = useNav();
   const toast = useToast();
   const { busy, run } = useAction();
+  const remove = useRemove();
   const [pair, setPair] = useState<BankMovement | null>(null);
   const [paste, setPaste] = useState(false);
   const [mail, setMail] = useState(local.bankMail);
@@ -116,7 +117,7 @@ export default function Bank() {
                     <td className="right num strong" style={{ color: m.amount > 0 ? "var(--green)" : undefined }}>{m.amount > 0 ? "+" : ""}{money(m.amount, m.currency)}</td>
                     <td><Menu items={[
                       { label: m.ignored ? "Vrátit mezi pohyby" : "Ignorovat", icon: "x", onClick: () => update((d) => { const x = d.movements.find((y) => y.id === m.id); if (x) x.ignored = !x.ignored; }) },
-                      { label: "Odstranit", icon: "trash", danger: true, onClick: () => update((d) => { d.movements = d.movements.filter((y) => y.id !== m.id); }) },
+                      { label: "Odstranit", icon: "trash", danger: true, onClick: () => remove("movements", m.id, "Pohyb odstraněn") },
                     ]} /></td>
                   </tr>
                 );

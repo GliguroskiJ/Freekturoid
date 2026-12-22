@@ -1,18 +1,20 @@
 import { useMemo, useState } from "react";
 import { useDb } from "../lib/store";
 import { invTotals, TYPE_LABEL, viewStatus, years, type ViewStatus } from "../lib/calc";
-import { fmtDate, money, round2, yearOf } from "../lib/format";
+import { count, fmtDate, money, round2, yearOf } from "../lib/format";
 import { deleteInvoice, markPaid, markUnpaid } from "../lib/actions";
 import { savePdf } from "../lib/docs";
 import { backend } from "../lib/backend";
-import { Avatar, Button, Confirm, Empty, Icon, Input, Menu, Page, Seg, Select, StatusBadge, useAction, useNav } from "../ui";
+import { Avatar, Button, Confirm, Empty, Icon, Input, Menu, Page, Seg, Select, StatusBadge, useAction, useNav, useToast } from "../ui";
 
+const doklady = (n: number) => count(n, "doklad", "doklady", "dokladů");
 type Tab = "all" | "draft" | "open" | "overdue" | "paid";
 
 export default function Invoices() {
   const db = useDb();
   const nav = useNav();
   const { run } = useAction();
+  const toast = useToast();
   const [tab, setTab] = useState<Tab>("all");
   const [year, setYear] = useState<number | 0>(new Date().getFullYear());
   const [q, setQ] = useState("");
@@ -30,7 +32,7 @@ export default function Invoices() {
 
   const inTab = (st: ViewStatus, t: Tab) =>
     t === "all" ? true : t === "open" ? st === "open" || st === "partial" || st === "overdue" : st === t;
-  const count = (t: Tab) => rows.filter((r) => inTab(r.st, t)).length;
+  const inTabs = (t: Tab) => rows.filter((r) => inTab(r.st, t)).length;
   const shown = rows.filter((r) => inTab(r.st, tab));
   const sum = round2(shown.filter((r) => r.st !== "cancelled" && r.st !== "draft" && r.i.type !== "proforma").reduce((s, r) => s + r.t.total * r.i.exchangeRate, 0));
   const allSel = shown.length > 0 && shown.every((r) => sel.has(r.i.id));
@@ -53,20 +55,20 @@ export default function Invoices() {
     >
       <div className="row between wrap">
         <Seg value={tab} onChange={(t) => { setTab(t); setSel(new Set()); }} options={[
-          { value: "all", label: "Vše", count: count("all") },
-          { value: "draft", label: "Koncepty", count: count("draft") },
-          { value: "open", label: "Nezaplacené", count: count("open") },
-          { value: "overdue", label: "Po splatnosti", count: count("overdue") },
-          { value: "paid", label: "Zaplacené", count: count("paid") },
+          { value: "all", label: "Vše", count: inTabs("all") },
+          { value: "draft", label: "Koncepty", count: inTabs("draft") },
+          { value: "open", label: "Nezaplacené", count: inTabs("open") },
+          { value: "overdue", label: "Po splatnosti", count: inTabs("overdue") },
+          { value: "paid", label: "Zaplacené", count: inTabs("paid") },
         ]} />
         <Select style={{ width: 130 }} value={year} onChange={setYear} options={[{ value: 0, label: "Všechny roky" }, ...years(db).map((y) => ({ value: y, label: String(y) }))]} />
       </div>
 
       {selected.length > 0 && (
-        <div className="card row" style={{ padding: "8px 14px" }}>
+        <div className="card row selbar">
           <b>{selected.length} vybráno</b>
           <div className="grow" />
-          <Button sm icon="check" onClick={() => { selected.filter((r) => r.i.status === "open").forEach((r) => markPaid(r.i.id)); setSel(new Set()); }}>Označit jako zaplacené</Button>
+          <Button sm icon="check" onClick={() => { const open = selected.filter((r) => r.i.status === "open"); open.forEach((r) => markPaid(r.i.id)); setSel(new Set()); toast(open.length ? `Zaplaceno: ${doklady(open.length)}` : "Ve výběru není žádný nezaplacený doklad"); }}>Označit jako zaplacené</Button>
           <Button sm icon="download" onClick={() => run("pdf", async () => { for (const r of selected) if (r.i.status !== "draft") await savePdf(r.i.id); }, "PDF uložena do složky")}>Uložit PDF</Button>
           <Button sm variant="danger" icon="trash" onClick={() => setDel(selected.map((r) => r.i.id))}>Smazat</Button>
         </div>
@@ -128,7 +130,7 @@ export default function Invoices() {
             <tfoot>
               <tr>
                 <td />
-                <td colSpan={5} className="muted">{shown.length} dokladů</td>
+                <td colSpan={5} className="muted">{doklady(shown.length)}</td>
                 <td className="right num">{money(sum)}</td>
                 <td />
               </tr>
@@ -137,7 +139,7 @@ export default function Invoices() {
         )}
       </div>
       {del && (
-        <Confirm title={del.length === 1 ? "Smazat doklad?" : `Smazat ${del.length} dokladů?`} text="Doklad zmizí z appky i ze statistik. Původní PDF načtená ze složky zůstanou na disku." confirm="Smazat" danger
+        <Confirm title={del.length === 1 ? "Smazat doklad?" : `Smazat ${doklady(del.length)}?`} text="Doklad zmizí z appky i ze statistik. Původní PDF načtená ze složky zůstanou na disku." confirm="Smazat" danger
           onConfirm={() => { del.forEach((id) => deleteInvoice(id)); setSel(new Set()); }} onClose={() => setDel(null)} />
       )}
     </Page>
