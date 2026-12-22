@@ -62,7 +62,16 @@ try {
   exists = false;
 }
 // nejdřív koncept, zveřejní se až s nahranými soubory, aby appka nenašla verzi bez nich
-if (!exists) gh("release", "create", tag, "--repo", repo, "--title", `Freekturoid ${version}`, "--notes-file", path.join(staged, "notes.md"), "--draft", "--target", process.env.GITHUB_SHA);
+if (!exists) {
+  const create = ["release", "create", tag, "--repo", repo, "--title", `Freekturoid ${version}`, "--notes-file", path.join(staged, "notes.md"), "--draft"];
+  try {
+    gh(...create, "--target", process.env.GITHUB_SHA);
+  } catch {
+    // token z Actions nesmí označit commit, který proti výchozí větvi mění workflow
+    console.warn("Značku nejde dát na sestavený commit, dostane ji výchozí větev.");
+    gh(...create);
+  }
+}
 gh("release", "upload", tag, ...upload, "--repo", repo, "--clobber");
 gh("release", "edit", tag, "--repo", repo, "--notes-file", path.join(staged, "notes.md"), "--draft=false", "--latest");
 console.log(`Release ${tag} je venku.`);
