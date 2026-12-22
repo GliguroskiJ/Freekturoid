@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
-import type { Contact, Db, Invoice, Line, LocalSettings } from "./types";
+import type { Contact, Db, Invoice, Line, LocalSettings, Subject } from "./types";
 import { backend, join } from "./backend";
 import { today, uid } from "./format";
+import { defaultTemplates, entityOf, legalFormFromName, PERSON_REGISTRATION, setEntity } from "./entity";
 
 export const DATA_FOLDER = ".freekturoid";
 
@@ -9,9 +10,9 @@ export function emptyDb(): Db {
   return {
     version: 1,
     company: {
-      name: "", ico: "", dic: "", street: "", city: "", zip: "", country: "Česká republika",
-      email: "", phone: "", web: "", registration: "Fyzická osoba zapsaná v živnostenském rejstříku.",
-      vatMode: "none", logo: "", accent: "#F0461E",
+      entity: "person", legalForm: "", name: "", ico: "", dic: "", street: "", city: "", zip: "", country: "Česká republika",
+      email: "", phone: "", web: "", registration: PERSON_REGISTRATION,
+      vatMode: "none", logo: "", accent: "#F0461E", docColor: "#1A1A1A",
     },
     bankAccounts: [],
     numbering: { invoice: "YYYYNN", proforma: "ZYYYYNN", credit: "DYYYYNN", expense: "NYYYYNNN" },
@@ -22,29 +23,21 @@ export function emptyDb(): Db {
     pausal: { enabled: true, band: 1, expenseRate: 60, eetOff: false, countBy: "paid" },
     reminders: { enabled: false, firstAfterDays: 3, repeatDays: 7, max: 3, thankYou: false },
     bank: { autoCheck: true, intervalMinutes: 15, lastCheck: null, tolerance: 0.5 },
-    templates: {
-      invoiceSubject: "Faktura {cislo}",
-      invoiceBody:
-        "Dobrý den,\n\nv příloze posílám fakturu {cislo} na částku {castka} se splatností {splatnost}.\n\nDěkuji a přeji hezký den\n{ja}",
-      reminderSubject: "Upomínka: faktura {cislo} je po splatnosti",
-      reminderBody:
-        "Dobrý den,\n\ndovoluji si připomenout fakturu {cislo} na částku {castka}, která byla splatná {splatnost} a zatím u ní neeviduji úhradu. Fakturu posílám znovu v příloze.\n\nPokud jste ji mezitím uhradili, berte prosím tento e-mail jako bezpředmětný.\n\nDěkuji\n{ja}",
-      thanksSubject: "Děkuji za úhradu faktury {cislo}",
-      thanksBody: "Dobrý den,\n\npotvrzuji přijetí platby {castka} za fakturu {cislo}. Děkuji.\n\n{ja}",
-    },
+    taxes: { vatPeriod: "month", lastTax: 0, lossCarry: 0, filing: "electronic", employees: false, done: [], notified: [] },
+    templates: defaultTemplates("person"),
     contacts: [], invoices: [], expenses: [], items: [], recurring: [], movements: [], history: [],
     categories: ["Software a služby", "Kancelář", "Cestovné", "Telefon a internet", "Marketing", "Vybavení", "Ostatní"],
     activity: [],
   };
 }
 
+const mailDefaults = (): Pick<LocalSettings, "smtp" | "bankMail"> => ({
+  smtp: { host: "", port: 465, username: "", password: "", security: "tls", fromName: "", fromEmail: "", bccSelf: true },
+  bankMail: { enabled: false, host: "imap.gmail.com", port: 993, username: "", password: "", from: "airbank.cz", accountId: "" },
+});
+
 export function defaultLocal(): LocalSettings {
-  return {
-    dataDir: null, theme: "system", githubToken: "", fioTokens: {},
-    smtp: { host: "", port: 465, username: "", password: "", security: "tls", fromName: "", fromEmail: "", bccSelf: true },
-    bankMail: { enabled: false, host: "imap.gmail.com", port: 993, username: "", password: "", from: "airbank.cz", accountId: "" },
-    autoUpdateCheck: true, skipUpdateVersion: "",
-  };
+  return { dataDir: null, subjects: [], theme: "system", githubToken: "", fioTokens: {}, ...mailDefaults(), autoUpdateCheck: true, skipUpdateVersion: "" };
 }
 
 interface State {
@@ -87,41 +80,127 @@ function merge<T>(base: T, over: any): T {
   return out;
 }
 
+/** Načte data a doplní, co starší verze neukládaly. */
+export function readDb(raw: string): Db {
+  const old = JSON.parse(raw);
+  const db = merge(emptyDb(), old);
+  if (!old.company?.entity) {
+    const form = legalFormFromName(db.company.name);
+    db.company.legalForm = form;
+    if (entityOf(form) === "company") setEntity(db, "company");
+  }
+  return db;
+}
+
 export async function init() {
+  let local = defaultLocal();
   try {
     configPath = join(await backend.configDir(), "settings.json");
     const raw = await backend.readText(configPath);
-    const local = raw ? merge(defaultLocal(), JSON.parse(raw)) : defaultLocal();
+    if (raw) local = merge(local, JSON.parse(raw));
     let db = emptyDb();
     if (local.dataDir) {
       const d = await backend.readText(dbPath(local.dataDir));
       if (d) {
-        db = merge(emptyDb(), JSON.parse(d));
+        db = readDb(d);
         // jedna záloha denně
         const b = join(local.dataDir, DATA_FOLDER, "zalohy", `db-${today()}.json`);
         if (!(await backend.exists(b))) await backend.writeText(b, d).catch(() => {});
       }
     }
-    set({ ready: true, local, db });
+    set({ ready: true, local: { ...local, subjects: withCurrent(local, db) }, db });
   } catch (err) {
-    set({ ready: true, error: String(err) });
+    // poškozená data se nesmí přepsat prázdnými, složku proto necháme odpojenou
+    set({ ready: true, local: { ...local, dataDir: null }, error: `Data se nepodařilo načíst: ${err}. Denní zálohy jsou ve složce .freekturoid/zalohy.` });
   }
 }
 
 export async function saveLocal(patch: Partial<LocalSettings>) {
-  const local = { ...state.local, ...patch };
-  set({ local });
-  await backend.writeText(configPath, JSON.stringify(local, null, 2));
+  set({ local: { ...state.local, ...patch } });
+  await writeLocal();
 }
 
-/** Nastaví datovou složku. Pokud v ní už data jsou, načte je. */
+const writeLocal = () => backend.writeText(configPath, JSON.stringify(state.local, null, 2));
+
+// ---------- více firem a živností ----------
+
+/** Seznam subjektů s aktuálním zápisem toho, který je právě otevřený. */
+function withCurrent(local: LocalSettings, db: Db): Subject[] {
+  if (!local.dataDir || !db.company.name) return local.subjects;
+  const cur: Subject = { dir: local.dataDir, name: db.company.name, ico: db.company.ico, entity: db.company.entity, smtp: local.smtp, bankMail: local.bankMail };
+  return local.subjects.some((x) => x.dir === cur.dir) ? local.subjects.map((x) => (x.dir === cur.dir ? cur : x)) : [...local.subjects, cur];
+}
+
+let running = 0;
+/** Úloha, která během běhu nesmí přijít o otevřená data (banka, pošta, PDF). */
+export async function track<T>(fn: () => Promise<T>): Promise<T> {
+  running++;
+  try {
+    return await fn();
+  } finally {
+    running--;
+  }
+}
+
+/** Počká na rozběhnuté úlohy a uloží všechno, co se ještě nezapsalo. */
+async function settle() {
+  while (running > 0) await new Promise((r) => setTimeout(r, 80));
+  while (timer) await flush();
+  await saving;
+}
+
+/** Otevře firmu nebo živnost uloženou v dané složce. */
+async function openDir(dir: string, db: Db) {
+  await settle();
+  const subjects = withCurrent(state.local, state.db);
+  const known = subjects.find((x) => x.dir === dir);
+  const mail = known ? { smtp: known.smtp, bankMail: known.bankMail } : mailDefaults();
+  const local: LocalSettings = { ...state.local, ...mail, dataDir: dir, subjects };
+  local.subjects = withCurrent(local, db);
+  set({ local, db });
+  await writeLocal();
+}
+
+export async function switchSubject(dir: string) {
+  if (dir === state.local.dataDir) return;
+  const raw = await backend.readText(dbPath(dir));
+  if (!raw) throw new Error("Ve složce už nejsou data appky. Zkontroluj, jestli se nepřesunula.");
+  await openDir(dir, readDb(raw));
+}
+
+/** Založí novou firmu nebo živnost. Když ve složce data už jsou, jen je otevře a vrátí true. */
+export async function addSubject(dir: string, fill: (db: Db) => void): Promise<boolean> {
+  const raw = await backend.readText(dbPath(dir));
+  if (raw) {
+    const db = readDb(raw);
+    if (db.company.name) {
+      await openDir(dir, db);
+      return true;
+    }
+  }
+  const db = emptyDb();
+  fill(db);
+  await openDir(dir, db);
+  await flush();
+  return false;
+}
+
+/** Odebere subjekt ze seznamu. Data ve složce zůstávají. */
+export const forgetSubject = (dir: string) => saveLocal({ subjects: state.local.subjects.filter((x) => x.dir !== dir) });
+
+/** Změní složku otevřeného subjektu. Pokud v ní už data jsou, otevře je místo toho. */
 export async function setDataDir(dir: string) {
   const existing = await backend.readText(dbPath(dir));
-  const db = existing ? merge(emptyDb(), JSON.parse(existing)) : state.db;
-  await saveLocal({ dataDir: dir });
-  set({ db });
-  if (!existing) await flush();
-  return !!existing;
+  if (existing) {
+    await openDir(dir, readDb(existing));
+    return true;
+  }
+  await settle();
+  const local = { ...state.local, dataDir: dir, subjects: state.local.subjects.filter((x) => x.dir !== state.local.dataDir) };
+  set({ local: { ...local, subjects: withCurrent(local, state.db) } });
+  await writeLocal();
+  await flush();
+  return false;
 }
 
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -137,6 +216,10 @@ export async function flush() {
     .then(() => backend.writeText(dbPath(dir), snapshot))
     .catch((err) => set({ error: `Data se nepodařilo uložit: ${err}` }));
   await saving;
+  if (state.local.dataDir !== dir) return;
+  const me = state.local.subjects.find((x) => x.dir === dir);
+  const c = state.db.company;
+  if (c.name && (!me || me.name !== c.name || me.ico !== c.ico || me.entity !== c.entity)) await saveLocal({ subjects: withCurrent(state.local, state.db) });
 }
 
 /** Změní data. Funkce dostane kopii, kterou může libovolně upravit. */

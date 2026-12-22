@@ -62,7 +62,7 @@ try {
   exists = false;
 }
 // nejdřív koncept, zveřejní se až s nahranými soubory, aby appka nenašla verzi bez nich
-if (!exists) gh("release", "create", tag, "--repo", repo, "--title", `Freekturoid ${version}`, "--notes-file", path.join(staged, "notes.md"), "--draft");
+if (!exists) gh("release", "create", tag, "--repo", repo, "--title", `Freekturoid ${version}`, "--notes-file", path.join(staged, "notes.md"), "--draft", "--target", process.env.GITHUB_SHA);
 gh("release", "upload", tag, ...upload, "--repo", repo, "--clobber");
 gh("release", "edit", tag, "--repo", repo, "--notes-file", path.join(staged, "notes.md"), "--draft=false", "--latest");
 console.log(`Release ${tag} je venku.`);

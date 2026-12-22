@@ -1,13 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Invoice } from "../lib/types";
 import { useDb } from "../lib/store";
-import { invTotals, TYPE_LABEL, usesVat, viewStatus } from "../lib/calc";
+import { invTotals, TYPE_LABEL, viewStatus } from "../lib/calc";
 import { PaperFit } from "../ui/Paper";
 import { fillTemplate, saveIsdoc, savePdf, sendInvoiceMail, smtpReady } from "../lib/docs";
 import { cancelInvoice, deleteInvoice, markPaid, markUnpaid } from "../lib/actions";
-import { fmtIban } from "../lib/bank";
 import { backend } from "../lib/backend";
-import { daysBetween, fmtDate, money, num, today } from "../lib/format";
+import { days, daysBetween, fmtDate, money, num, today } from "../lib/format";
 import { Button, Confirm, Empty, Field, Icon, Input, Menu, Modal, NumInput, Page, StatusBadge, Textarea, useAction, useNav } from "../ui";
 
 export default function InvoiceDetail({ id }: { id: string }) {
@@ -18,6 +17,9 @@ export default function InvoiceDetail({ id }: { id: string }) {
   const [pay, setPay] = useState(false);
   const [mail, setMail] = useState<"invoice" | "reminder" | null>(null);
   const [confirm, setConfirm] = useState<"delete" | "cancel" | null>(null);
+  // razítko dopadne, jen když se faktura zaplatí před očima; u starších už na papíře je
+  const wasOpen = useRef(false);
+  if (inv?.status === "open") wasOpen.current = true;
   if (!inv) return <Page title="Faktura" back={() => nav({ page: "invoices" })}><Empty icon="invoice" title="Doklad nenalezen" /></Page>;
 
   const st = viewStatus(db, inv);
@@ -57,7 +59,7 @@ export default function InvoiceDetail({ id }: { id: string }) {
             </Empty>
           </div>
         ) : (
-          <PaperFit inv={inv} />
+          <PaperFit inv={inv} stamp={inv.status === "paid" && inv.type !== "credit" && <Stamp fresh={wasOpen.current} />} />
         )}
         <div className="col" style={{ gap: 14 }}>
           <div className="card pad col" style={{ gap: 10 }}>
@@ -67,7 +69,7 @@ export default function InvoiceDetail({ id }: { id: string }) {
             <div className="muted">
               {inv.status === "paid" ? `Uhrazeno ${fmtDate(inv.payments[inv.payments.length - 1]?.date)}`
                 : inv.status === "cancelled" ? "Doklad je stornovaný"
-                : d < 0 ? `${-d} dní po splatnosti` : d === 0 ? "Splatná dnes" : `Splatná za ${d} dní (${fmtDate(inv.dueDate)})`}
+                : inv.type === "credit" ? "Opravný doklad snižuje tržby" : d < 0 ? `${days(-d)} po splatnosti` : d === 0 ? "Splatná dnes" : `Splatná za ${days(d)} (${fmtDate(inv.dueDate)})`}
             </div>
           </div>
 
@@ -104,6 +106,8 @@ export default function InvoiceDetail({ id }: { id: string }) {
     </Page>
   );
 }
+
+const Stamp = ({ fresh }: { fresh: boolean }) => <div className={`stamp ${fresh ? "fresh" : ""}`} aria-hidden>Zaplaceno</div>;
 
 function Step({ icon, text, date, green, muted }: { icon: string; text: string; date?: string; green?: boolean; muted?: boolean }) {
   return (
@@ -144,7 +148,7 @@ function MailModal({ inv, kind, onClose }: { inv: Invoice; kind: "invoice" | "re
           ? <Button variant="accent" icon="send" loading={busy === "send"} disabled={busy === "send" || !to.trim()} onClick={() => run("send", async () => { await sendInvoiceMail(inv.id, kind, { to, subject, body }); onClose(); }, "E-mail odeslán")}>{busy === "send" ? "Odesílám…" : "Odeslat"}</Button>
           : <Button variant="primary" onClick={() => nav({ page: "settings" })}>Nastavit e-mail</Button>}
       </>}>
-      {!ready && <div className="banner"><Icon name="info" /><span>Odesílání e-mailů ještě není nastavené. Stačí jednou vyplnit SMTP v Nastavení.</span></div>}
+      {!ready && <div className="banner"><Icon name="info" /><span>Odesílání e-mailů ještě není nastavené. Stačí jednou vyplnit údaje v Nastavení, záložka E-mail a upomínky.</span></div>}
       <Field label="Komu"><Input value={to} onChange={setTo} placeholder="klient@firma.cz" /></Field>
       <Field label="Předmět"><Input value={subject} onChange={setSubject} /></Field>
       <Field label="Zpráva"><Textarea rows={9} value={body} onChange={setBody} /></Field>

@@ -9,11 +9,23 @@ export interface AresSubject {
   city: string;
   zip: string;
   country: string;
+  /** Kód právní formy (101 = živnostník, 112 = s.r.o.…) */
+  legalForm: string;
+  /** Spisová značka z obchodního rejstříku, např. „C 12345/MSPH“. */
+  fileMark: string;
+  vatPayer: boolean;
 }
 
 const ARES = "https://ares.gov.cz/ekonomicke-subjekty-v-be/rest/ekonomicke-subjekty";
 
-function mapAres(j: any): AresSubject {
+const fileMarkOf = (x: any): string => {
+  const f = Array.isArray(x) ? x.find((i) => !i?.datumVymazu) ?? x[0] : x;
+  if (!f) return "";
+  if (typeof f === "string") return f;
+  return f.oddil && f.vlozka ? `${f.oddil} ${f.vlozka}${f.soud ? `/${f.soud}` : ""}` : "";
+};
+
+export function mapAres(j: any): AresSubject {
   const s = j.sidlo || {};
   const house = [s.cisloDomovni, s.cisloOrientacni ? `${s.cisloOrientacni}${s.cisloOrientacniPismeno || ""}` : null]
     .filter(Boolean)
@@ -27,6 +39,9 @@ function mapAres(j: any): AresSubject {
     city: s.nazevObce || "",
     zip: s.psc ? String(s.psc).replace(/(\d{3})(\d{2})/, "$1 $2") : "",
     country: s.nazevStatu || "Česká republika",
+    legalForm: String(j.pravniForma || ""),
+    fileMark: (j.dalsiUdaje || []).map((d: any) => fileMarkOf(d?.spisovaZnacka)).find(Boolean) || "",
+    vatPayer: j.seznamRegistraci?.stavZdrojeDph === "AKTIVNI",
   };
 }
 
@@ -36,6 +51,22 @@ export async function aresByIco(ico: string): Promise<AresSubject | null> {
   if (r.status === 404) return null;
   if (r.status >= 400) throw new Error(`ARES odpověděl chybou ${r.status}.`);
   return mapAres(JSON.parse(r.body));
+}
+
+/** Jen to, co patří do kontaktu. */
+export const contactFields = ({ name, ico, dic, street, city, zip, country }: AresSubject) => ({ name, ico, dic, street, city, zip, country });
+
+/** Údaje o sobě: k základu doplní zápis v obchodním rejstříku, který firma musí mít na faktuře. */
+export async function aresOwn(ico: string): Promise<AresSubject | null> {
+  const a = await aresByIco(ico);
+  if (!a || a.fileMark) return a;
+  try {
+    const r = await backend.http({ url: `${ARES}-vr/${a.ico}`, headers: { Accept: "application/json" } });
+    if (r.status < 400) a.fileMark = fileMarkOf(JSON.parse(r.body).zaznamy?.[0]?.spisovaZnacka);
+  } catch {
+    /* není v obchodním rejstříku nebo rejstřík neodpovídá */
+  }
+  return a;
 }
 
 export async function aresSearch(name: string): Promise<AresSubject[]> {

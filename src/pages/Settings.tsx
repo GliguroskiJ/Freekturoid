@@ -1,20 +1,22 @@
 import { useEffect, useState } from "react";
 import type { BankAccount } from "../lib/types";
-import { flush, saveLocal, update, useDb, useLocal } from "../lib/store";
+import { flush, forgetSubject, saveLocal, switchSubject, update, useDb, useLocal } from "../lib/store";
+import { applyAres, legalFormFromName, legalFormName, registrationMissing, setEntity } from "../lib/entity";
 import { czIban, isValidIban, parseCzAccount } from "../lib/bank";
-import { aresByIco } from "../lib/lookup";
+import { aresOwn } from "../lib/lookup";
 import { formatNumber } from "../lib/calc";
 import { backend, isTauri, join } from "../lib/backend";
 import { today, uid } from "../lib/format";
 import { checkUpdates, useUpdates } from "../lib/updates";
-import { Button, Field, Icon, Input, NumInput, Page, Seg, Select, Setting, Switch, Textarea, useAction, useToast } from "../ui";
+import { Button, Field, Icon, Input, NumInput, Page, Seg, Select, Setting, Switch, Textarea, useAction, useNav, useToast } from "../ui";
+import { ENTITY_OPTIONS, VAT_OPTIONS } from "./Onboarding";
 
 type Tab = "company" | "invoices" | "email" | "app";
 
 export default function Settings() {
   const [tab, setTab] = useState<Tab>("company");
   return (
-    <Page narrow title="Nastavení" actions={<Seg value={tab} onChange={setTab} options={[{ value: "company", label: "Firma a účty" }, { value: "invoices", label: "Faktury" }, { value: "email", label: "E-mail a upomínky" }, { value: "app", label: "Appka a aktualizace" }]} />}>
+    <Page narrow title="Nastavení" actions={<Seg value={tab} onChange={setTab} options={[{ value: "company", label: "Údaje a účty" }, { value: "invoices", label: "Faktury" }, { value: "email", label: "E-mail a upomínky" }, { value: "app", label: "Appka a aktualizace" }]} />}>
       {tab === "company" && <Company />}
       {tab === "invoices" && <InvoiceSettings />}
       {tab === "email" && <Email />}
@@ -26,7 +28,9 @@ export default function Settings() {
 function Company() {
   const db = useDb();
   const { busy, run } = useAction();
+  const toast = useToast();
   const c = db.company;
+  const company = c.entity === "company";
   const set = (k: keyof typeof c) => (v: string) => update((d) => { (d.company as any)[k] = v; });
   const pickLogo = () => run("logo", async () => {
     const [f] = await backend.pickFiles("Vyber logo", ["png", "jpg", "jpeg"]);
@@ -38,16 +42,22 @@ function Company() {
   return (
     <>
       <div className="card">
-        <div className="card-head"><h2>Fakturační údaje</h2></div>
+        <div className="card-head">
+          <h2>Fakturační údaje</h2>
+          <div className="row">
+            {company && <span className="small muted">{legalFormName(c.legalForm)}</span>}
+            <Seg value={c.entity} onChange={(v) => update((d) => { setEntity(d, v); })} options={ENTITY_OPTIONS} />
+          </div>
+        </div>
         <div className="card-body col" style={{ gap: 14 }}>
           <div className="row" style={{ alignItems: "flex-end" }}>
             <Field label="IČO" className="grow"><Input value={c.ico} onChange={set("ico")} /></Field>
-            <Button icon="search" loading={busy === "ares"} disabled={busy === "ares"} onClick={() => run("ares", async () => { const a = await aresByIco(c.ico); if (!a) throw new Error("Tohle IČO v ARES není."); update((d) => { Object.assign(d.company, a); }); }, "Údaje načteny z ARES")}>Načíst z ARES</Button>
+            <Button icon="search" loading={busy === "ares"} disabled={busy === "ares"} onClick={() => run("ares", async () => { const a = await aresOwn(c.ico); if (!a) throw new Error("Tohle IČO v ARES není."); const next = applyAres(c, a); update((d) => { const was = d.company.entity; d.company = { ...next, entity: was }; if (next.entity !== was) setEntity(d, next.entity); }); toast(`Načteno z ARES: ${legalFormName(next.legalForm) || (next.entity === "company" ? "firma" : "OSVČ")}`); })}>Načíst z ARES</Button>
             <Field label="DIČ" className="grow"><Input value={c.dic} onChange={set("dic")} /></Field>
           </div>
-          <Field label="Jméno nebo název"><Input value={c.name} onChange={set("name")} /></Field>
+          <Field label={company ? "Název firmy" : "Jméno"}><Input value={c.name} onChange={(v) => update((d) => { d.company.name = v; if (company) d.company.legalForm = legalFormFromName(v) || d.company.legalForm; })} /></Field>
           <div className="grid g4">
-            <Field label="Ulice a číslo" className="span2"><Input value={c.street} onChange={set("street")} /></Field>
+            <Field label={company ? "Sídlo" : "Ulice a číslo"} className="span2"><Input value={c.street} onChange={set("street")} /></Field>
             <Field label="PSČ"><Input value={c.zip} onChange={set("zip")} /></Field>
             <Field label="Město"><Input value={c.city} onChange={set("city")} /></Field>
           </div>
@@ -56,9 +66,9 @@ function Company() {
             <Field label="Telefon"><Input value={c.phone} onChange={set("phone")} /></Field>
             <Field label="Web"><Input value={c.web} onChange={set("web")} /></Field>
           </div>
-          <Field label="Zápis v rejstříku (tiskne se na faktuře)"><Input value={c.registration} onChange={set("registration")} /></Field>
+          <Field label="Zápis v rejstříku" hint={registrationMissing(c) ? <span style={{ color: "var(--red)" }}>Firma ho musí mít na faktuře. Doplní se přes Načíst z ARES, nebo ho najdeš na justice.cz.</span> : "Tiskne se dole na faktuře."}><Input value={c.registration} onChange={set("registration")} /></Field>
           <Field label="DPH" style={{ maxWidth: 300 }}>
-            <Select value={c.vatMode} onChange={(v) => update((d) => { d.company.vatMode = v; })} options={[{ value: "none", label: "Nejsem plátce DPH" }, { value: "payer", label: "Plátce DPH" }, { value: "identified", label: "Identifikovaná osoba" }]} />
+            <Select value={c.vatMode} onChange={(v) => update((d) => { d.company.vatMode = v; })} options={VAT_OPTIONS} />
           </Field>
         </div>
       </div>
@@ -70,9 +80,9 @@ function Company() {
             {c.logo && <Button sm variant="ghost" onClick={() => update((d) => { d.company.logo = ""; })}>Odebrat</Button>}
             <Button sm onClick={pickLogo}>Vybrat…</Button>
           </Setting>
-          <Setting title="Barva dokladu" desc="Zvýrazňující linka na faktuře.">
-            {["#F0461E", "#16181D", "#2C63D6", "#17864A", "#8B5CF6", "#DB2777", "#0E9AA7", "#B7791F"].map((col) => (
-              <button key={col} aria-label={col} onClick={() => update((d) => { d.company.accent = col; })} style={{ width: 22, height: 22, borderRadius: "50%", background: col, border: 0, outline: c.accent === col ? "2px solid var(--ink)" : "none", outlineOffset: 2 }} />
+          <Setting title="Barva dokladu" desc="Linky na faktuře v náhledu i v PDF.">
+            {["#1A1A1A", "#F0461E", "#2C63D6", "#17864A", "#8B5CF6", "#DB2777", "#0E9AA7", "#B7791F"].map((col) => (
+              <button key={col} aria-label={`Barva ${col}`} aria-pressed={c.docColor === col} className="swatch" onClick={() => update((d) => { d.company.docColor = col; })} style={{ width: 22, height: 22, borderRadius: "50%", background: col, border: 0, outline: c.docColor === col ? "2px solid var(--ink)" : "none", outlineOffset: 2 }} />
             ))}
           </Setting>
         </div>
@@ -89,7 +99,7 @@ function Accounts() {
     <div className="card">
       <div className="card-head"><h2>Bankovní účty</h2><Button sm icon="plus" onClick={() => update((d) => { d.bankAccounts.push({ id: uid(), name: d.bankAccounts.length ? "Další účet" : "Hlavní účet", number: "", iban: "", swift: "", currency: "CZK", isDefault: !d.bankAccounts.length }); })}>Přidat účet</Button></div>
       <div className="card-body col" style={{ gap: 16 }}>
-        {db.bankAccounts.length === 0 && <div className="muted">Přidej účet, na který ti mají klienti platit. Objeví se na faktuře i v QR platbě.</div>}
+        {db.bankAccounts.length === 0 && <div className="muted">Přidej účet, na který mají klienti platit. Objeví se na faktuře i v QR platbě.</div>}
         {db.bankAccounts.map((a) => (
           <div key={a.id} className="col" style={{ gap: 10, paddingBottom: 14, borderBottom: "1px solid var(--line)" }}>
             <div className="grid g4">
@@ -144,7 +154,7 @@ function InvoiceSettings() {
             <Field label="Měrná jednotka"><Input value={d0.unit} onChange={setD("unit")} /></Field>
           </div>
           {db.company.vatMode === "payer" && <Field label="Výchozí sazba DPH %" style={{ maxWidth: 200 }}><NumInput value={d0.vatRate} onChange={setD("vatRate")} /></Field>}
-          <Field label="Text před položkami"><Textarea rows={2} value={d0.note} onChange={setD("note")} placeholder="Fakturuji vám za následující služby" /></Field>
+          <Field label="Text před položkami"><Textarea rows={2} value={d0.note} onChange={setD("note")} placeholder={db.company.entity === "company" ? "Fakturujeme vám za následující služby" : "Fakturuji vám za následující služby"} /></Field>
           <Field label="Poznámka pod položkami"><Textarea rows={2} value={d0.footerNote} onChange={setD("footerNote")} /></Field>
         </div>
       </div>
@@ -238,6 +248,35 @@ function Email() {
   );
 }
 
+/** Firmy a živnosti vedené v appce. Každá má vlastní složku a data. */
+function Subjects() {
+  const local = useLocal();
+  const nav = useNav();
+  const { busy, run } = useAction();
+  return (
+    <div className="card">
+      <div className="card-head"><h2>Firmy a živnosti</h2><Button sm icon="plus" onClick={() => nav({ page: "add-subject" })}>Přidat</Button></div>
+      {local.subjects.map((x) => {
+        const on = x.dir === local.dataDir;
+        return (
+          <div className="list-row" key={x.dir}>
+            <div className="empty-icon" style={{ width: 34, height: 34, borderRadius: 10, margin: 0 }}><Icon name={x.entity === "company" ? "building" : "user"} size={17} /></div>
+            <div className="grow">
+              <b className="ellipsis">{x.name}</b>
+              <div className="small muted ellipsis selectable">{x.dir}</div>
+            </div>
+            {on ? <span className="badge paid"><i className="dot" />Otevřená</span> : <>
+              <Button sm variant="ghost" onClick={() => forgetSubject(x.dir)}>Odebrat ze seznamu</Button>
+              <Button sm loading={busy === x.dir} disabled={!!busy} onClick={() => run(x.dir, () => switchSubject(x.dir))}>Otevřít</Button>
+            </>}
+          </div>
+        );
+      })}
+      <div className="card-note">Odebráním se data ve složce nesmažou. Platby a termíny se hlídají vždy jen u otevřené firmy.</div>
+    </div>
+  );
+}
+
 function AppSettings() {
   const local = useLocal();
   const toast = useToast();
@@ -248,6 +287,7 @@ function AppSettings() {
   useEffect(() => { backend.version().then(setVersion); }, []);
   return (
     <>
+      <Subjects />
       <div className="card">
         <div className="card-head"><h2>Aktualizace</h2><span className="badge">verze {version}</span></div>
         <div className="card-body col" style={{ gap: 14 }}>

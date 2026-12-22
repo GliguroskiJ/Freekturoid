@@ -62,8 +62,12 @@ export function safeFileName(s: string): string {
   return s.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
 }
 
+/** Přečte číslo psané po česku i anglicky: 1 234,50 · 1.234,50 · 1,234.50 · 1234.5 */
 export function parseNum(v: string): number {
-  const n = Number(String(v).replace(/\s/g, "").replace(",", "."));
+  let s = String(v).replace(/[\s\u00a0\u202f]/g, "").replace(/−/g, "-");
+  const comma = s.lastIndexOf(","), dot = s.lastIndexOf(".");
+  if (comma >= 0 && dot >= 0) s = comma > dot ? s.replace(/\./g, "") : s.replace(/,/g, "");
+  const n = Number(s.replace(",", "."));
   return Number.isFinite(n) ? n : 0;
 }
 
@@ -80,4 +84,27 @@ export function hue(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
   return h;
+}
+
+/** Tvar slova podle počtu: 1 faktura, 2 faktury, 5 faktur. */
+export const plural = (n: number, one: string, few: string, many: string) => (Math.abs(n) === 1 ? one : Math.abs(n) >= 2 && Math.abs(n) <= 4 ? few : many);
+export const count = (n: number, one: string, few: string, many: string) => `${num(n)} ${plural(n, one, few, many)}`;
+export const days = (n: number) => count(n, "den", "dny", "dní");
+
+/** Rozdělí řádek CSV a respektuje uvozovky, ve kterých může být i oddělovač. */
+export function csvRow(line: string, sep: string): string[] {
+  const out: string[] = [];
+  let cell = "", quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (line[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = false;
+    } else if (ch === '"') quoted = true;
+    else if (ch === sep) { out.push(cell.trim()); cell = ""; }
+    else cell += ch;
+  }
+  out.push(cell.trim());
+  return out;
 }

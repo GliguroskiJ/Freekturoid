@@ -2,11 +2,12 @@ import { useState } from "react";
 import type { PriceItem } from "../lib/types";
 import { update, useDb } from "../lib/store";
 import { money, uid } from "../lib/format";
-import { Button, Empty, Field, Input, Menu, Modal, NumInput, Page, Select } from "../ui";
+import { Button, Empty, Field, Input, Menu, Modal, NumInput, Page, Select, useRemove } from "../ui";
 
 export default function Items() {
   const db = useDb();
   const [edit, setEdit] = useState<PriceItem | null>(null);
+  const remove = useRemove();
   const blank = (): PriceItem => ({ id: uid(), name: "", unit: db.defaults.unit, unitPrice: 0, vatRate: db.company.vatMode === "payer" ? db.defaults.vatRate : 0, currency: "CZK" });
   return (
     <Page narrow title="Ceník" actions={<Button variant="accent" icon="plus" onClick={() => setEdit(blank())}>Nová položka</Button>}>
@@ -22,7 +23,7 @@ export default function Items() {
               {db.items.map((i) => (
                 <tr key={i.id} className="click" onClick={() => setEdit(i)}>
                   <td className="strong">{i.name}</td><td className="muted">{i.unit}</td><td className="right num strong">{money(i.unitPrice, i.currency)}</td>
-                  <td><Menu items={[{ label: "Smazat", icon: "trash", danger: true, onClick: () => update((d) => { d.items = d.items.filter((x) => x.id !== i.id); }) }]} /></td>
+                  <td><Menu items={[{ label: "Smazat", icon: "trash", danger: true, onClick: () => remove("items", i.id, "Položka smazána") }]} /></td>
                 </tr>
               ))}
             </tbody>

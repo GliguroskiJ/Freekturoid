@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Contact, Invoice, Line } from "../lib/types";
 import { getDb, newContact, newLine, snapshot, update, useDb } from "../lib/store";
-import { creditNoteOf, draftInvoice, duplicateOf, invoiceFromProforma, issue, savePdf } from "../lib/docs";
+import { creditNoteOf, draftInvoice, duplicateOf, invoiceFromProforma, issue, savePdf, settleProforma } from "../lib/docs";
 import { lineTotal, nextInvoiceNumber, totals, TYPE_LABEL, usesVat } from "../lib/calc";
-import { aresByIco, aresSearch, cnbRate, type AresSubject } from "../lib/lookup";
+import { aresByIco, aresSearch, contactFields, cnbRate, type AresSubject } from "../lib/lookup";
+import { isCompany } from "../lib/entity";
 import { pausalState } from "../lib/pausal";
 import { addDays, daysBetween, money, uid } from "../lib/format";
 import { PaperFit } from "../ui/Paper";
-import { Button, Field, Icon, Input, NumInput, Page, Select, Textarea, useAction, useNav, useToast, type Route } from "../ui";
+import { Button, Field, Icon, Input, NumInput, Page, Select, Setting, Switch, Textarea, useAction, useNav, useToast, type Route } from "../ui";
 
 type From = Extract<Route, { page: "invoice-edit" }>["from"];
 
@@ -29,8 +30,9 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
   const [inv, setInv] = useState<Invoice>(() => initial(id, from));
   const [editClient, setEditClient] = useState(false);
   const [preview, setPreview] = useState(true);
-  const vat = usesVat(db);
-  const t = totals(inv, vat);
+  const payer = usesVat(db);
+  const vat = payer && !inv.reverseCharge;
+  const t = totals(inv, payer);
   const set = <K extends keyof Invoice>(k: K, v: Invoice[K]) => setInv((p) => ({ ...p, [k]: v }));
   const setLine = (lid: string, patch: Partial<Line>) => setInv((p) => ({ ...p, lines: p.lines.map((l) => (l.id === lid ? { ...l, ...patch } : l)) }));
   const isNew = !db.invoices.some((i) => i.id === inv.id);
@@ -64,14 +66,15 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
       }
       const clean: Invoice = { ...inv, lines: inv.lines.filter((l) => l.name.trim() || l.unitPrice), updatedAt: new Date().toISOString() };
       update((d) => {
-        if (doIssue) issue(d, clean);
+        if (doIssue) {
+          if (clean.status === "draft") {
+            if (!clean.number) clean.number = nextInvoiceNumber(d, clean.type, clean.issueDate);
+            settleProforma(d, clean);
+          }
+          issue(d, clean);
+        }
         const idx = d.invoices.findIndex((i) => i.id === clean.id);
         if (idx >= 0) d.invoices[idx] = clean; else d.invoices.push(clean);
-        // zálohová faktura předala úhrady finální faktuře
-        if (isNew && from?.proforma) {
-          const p = d.invoices.find((i) => i.id === from.proforma);
-          if (p) { p.payments = []; p.status = "cancelled"; p.privateNote = `Vyúčtováno fakturou ${clean.number}. ${p.privateNote}`.trim(); }
-        }
       });
       if (doIssue) {
         await savePdf(clean.id).catch((e) => toast(`PDF se nepodařilo uložit: ${e}`, "error"));
@@ -131,13 +134,13 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
               <Input className="num" value={inv.number} placeholder={placeholderNumber} onChange={(v) => set("number", v.trim())} />
             </Field>
             <Field label="Datum vystavení"><Input type="date" value={inv.issueDate} onChange={(v) => v && setInv((p) => ({ ...p, issueDate: v, taxDate: p.taxDate === p.issueDate ? v : p.taxDate, dueDate: addDays(v, Math.max(0, dueDays)) }))} /></Field>
-            {vat && <Field label="Datum zdan. plnění"><Input type="date" value={inv.taxDate} onChange={(v) => v && set("taxDate", v)} /></Field>}
-                          <Field label="Splatnost">
-                <Select value={[0, 7, 10, 14, 21, 30, 45, 60].includes(dueDays) ? dueDays : -1} onChange={(d) => d >= 0 && set("dueDate", addDays(inv.issueDate, d))}
+            {payer && <Field label="Datum zdan. plnění"><Input type="date" value={inv.taxDate} onChange={(v) => v && set("taxDate", v)} /></Field>}
+            <Field label="Splatnost">
+              <Select value={[0, 7, 10, 14, 21, 30, 45, 60].includes(dueDays) ? dueDays : -1} onChange={(d) => d >= 0 && set("dueDate", addDays(inv.issueDate, d))}
                   options={[...[0, 7, 10, 14, 21, 30, 45, 60].map((d) => ({ value: d, label: d === 0 ? "Ihned" : `${d} dní` })), { value: -1, label: "Vlastní" }]} />
               </Field>
               <Field label="Datum splatnosti"><Input type="date" value={inv.dueDate} onChange={(v) => v && set("dueDate", v)} /></Field>
-                          <Field label="Měna"><Select value={inv.currency} onChange={(v) => set("currency", v)} options={["CZK", "EUR", "USD", "GBP", "PLN", "CHF"].map((c) => ({ value: c, label: c }))} /></Field>
+              <Field label="Měna"><Select value={inv.currency} onChange={(v) => set("currency", v)} options={["CZK", "EUR", "USD", "GBP", "PLN", "CHF"].map((c) => ({ value: c, label: c }))} /></Field>
               <Field label="Úhrada"><Select value={inv.paymentMethod} onChange={(v) => set("paymentMethod", v)} options={[{ value: "bank", label: "Převodem" }, { value: "cash", label: "Hotově" }, { value: "card", label: "Kartou" }]} /></Field>
             {inv.currency !== "CZK" && <Field label={`Kurz ČNB (1 ${inv.currency} v Kč)`}><NumInput value={inv.exchangeRate} onChange={(n) => set("exchangeRate", n)} /></Field>}
             {db.bankAccounts.length > 1 && inv.paymentMethod === "bank" && (
@@ -149,7 +152,7 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
 
           <div className="card pad col" style={{ gap: 12 }}>
             <h3>Položky</h3>
-            <Field><Textarea rows={1} value={inv.note} onChange={(v) => set("note", v)} placeholder="Text před položkami, např. Fakturuji vám za následující služby" /></Field>
+            <Field><Textarea rows={1} value={inv.note} onChange={(v) => set("note", v)} placeholder={`Text před položkami, např. ${isCompany(db) ? "Fakturujeme" : "Fakturuji"} vám za následující služby`} /></Field>
             <table className="lines">
               <thead>
                 <tr>
@@ -168,7 +171,7 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
                     <td>
                       <Input bare value={l.name} list="cenik" placeholder="Co fakturuješ" onChange={(v) => {
                         const item = db.items.find((x) => x.name === v);
-                        setLine(l.id, item ? { name: v, unit: item.unit, unitPrice: item.unitPrice, vatRate: vat ? item.vatRate : 0 } : { name: v });
+                        setLine(l.id, item ? { name: v, unit: item.unit, unitPrice: item.unitPrice, vatRate: payer ? item.vatRate : 0 } : { name: v });
                       }} />
                     </td>
                     <td><NumInput bare value={l.qty} onChange={(n) => setLine(l.id, { qty: n })} /></td>
@@ -193,6 +196,9 @@ export default function InvoiceEditor({ id, from }: { id: string | null; from?: 
               <Field label="Štítky" hint="Odděl čárkou"><Input value={inv.tags.join(", ")} onChange={(v) => set("tags", v.split(",").map((s) => s.trim()).filter(Boolean))} /></Field>
               <Field label="Jazyk dokladu"><Select value={inv.language} onChange={(v) => set("language", v)} options={[{ value: "cs", label: "Čeština" }, { value: "en", label: "Angličtina" }]} /></Field>
             </div>
+            {(payer || db.company.vatMode === "identified") && (
+              <Setting title="Přenesená daňová povinnost" desc="Faktura bez DPH s textem „Daň odvede zákazník“. Typicky služby pro firmu z EU."><Switch on={!!inv.reverseCharge} onChange={(v) => set("reverseCharge", v)} /></Setting>
+            )}
             <Field label="Soukromá poznámka" hint="Na faktuře se netiskne."><Textarea rows={1} value={inv.privateNote} onChange={(v) => set("privateNote", v)} /></Field>
           </div>
 
@@ -259,7 +265,7 @@ function ClientPicker({ value, onPick, onText }: { value: string; onPick: (c: Co
   }, []);
 
   const fromAres = (a: AresSubject) => {
-    const c: Contact = { ...newContact(), ...a };
+    const c: Contact = { ...newContact(), ...contactFields(a) };
     update((d) => { d.contacts.push(c); });
     onPick(c);
     setOpen(false);

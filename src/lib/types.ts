@@ -3,7 +3,13 @@ export type DocType = "invoice" | "proforma" | "credit";
 export type InvoiceStatus = "draft" | "open" | "paid" | "cancelled";
 export type Lang = "cs" | "en";
 
+/** Kdo fakturuje: podnikající fyzická osoba, nebo právnická osoba. */
+export type Entity = "person" | "company";
+
 export interface Company {
+  entity: Entity;
+  /** Kód právní formy z ARES, např. 101 = živnostník, 112 = s.r.o. Prázdné = neznámá. */
+  legalForm: string;
   name: string;
   ico: string;
   dic: string;
@@ -17,7 +23,9 @@ export interface Company {
   registration: string;
   vatMode: VatMode;
   logo: string; // data URL
-  accent: string;
+  accent: string; // staré nastavení, na doklad se nikdy nepromítalo
+  /** Barva linek a celkové částky na dokladu. */
+  docColor: string;
 }
 
 export interface BankAccount {
@@ -110,6 +118,8 @@ export interface Invoice {
   pdfPath: string | null;
   /** Doklad načtený z existujícího PDF ve složce – PDF se nepřepisuje. */
   imported?: boolean;
+  /** Přenesená daňová povinnost: faktura bez DPH, daň odvede odběratel. */
+  reverseCharge?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -166,6 +176,8 @@ export interface Recurring {
   // pro náklady
   amount: number;
   category: string;
+  /** Sazba DPH nákladu (jen u plátce), v částce je už započtená. */
+  vatRate?: number;
 }
 
 export interface BankMovement {
@@ -228,6 +240,19 @@ export interface Db {
     eetOff: boolean;
     countBy: "paid" | "issued";
   };
+  /** Daně firmy a termíny. Období DPH používá i OSVČ, která je plátce. */
+  taxes: {
+    vatPeriod: "month" | "quarter";
+    /** Daň z posledního přiznání, podle ní se počítají zálohy na daň z příjmů. */
+    lastTax: number;
+    /** Daňová ztráta z minulých let, kterou jde odečíst. */
+    lossCarry: number;
+    filing: "paper" | "electronic" | "advisor";
+    employees: boolean;
+    /** Odškrtnuté termíny a termíny, na které už přišlo upozornění. */
+    done: string[];
+    notified: string[];
+  };
   reminders: { enabled: boolean; firstAfterDays: number; repeatDays: number; max: number; thankYou: boolean };
   bank: { autoCheck: boolean; intervalMinutes: number; lastCheck: string | null; tolerance: number };
   templates: EmailTemplates;
@@ -242,9 +267,20 @@ export interface Db {
   activity: { at: string; text: string; kind: "info" | "paid" | "mail" | "warn" }[];
 }
 
+/** Firma nebo živnost vedená v appce. Každá má vlastní složku, poštu i data. */
+export interface Subject {
+  dir: string;
+  name: string;
+  ico: string;
+  entity: Entity;
+  smtp: LocalSettings["smtp"];
+  bankMail: LocalSettings["bankMail"];
+}
+
 /** Lokální nastavení počítače – neleží v datové složce (tokeny, hesla). */
 export interface LocalSettings {
   dataDir: string | null;
+  subjects: Subject[];
   theme: "system" | "light" | "dark";
   githubToken: string;
   fioTokens: Record<string, string>; // bankAccountId -> token

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import qrcode from "qrcode-generator";
 import type { Invoice } from "../lib/types";
 import { useDb } from "../lib/store";
@@ -38,11 +38,11 @@ const Party = ({ p }: { p: PartyView }) => (
 );
 
 /** Náhled dokladu v HTML. Kreslí se ze stejného modelu jako PDF, takže si odpovídají. */
-export function Paper({ inv }: { inv: Invoice }) {
+export function Paper({ inv, stamp }: { inv: Invoice; stamp?: ReactNode }) {
   const db = useDb();
   const v = invoiceView(db, inv);
   return (
-    <div className="paper">
+    <div className="paper" style={{ "--doc": v.color } as CSSProperties}>
       <div className="p-top">
         <div className="p-logo">{v.logo && <img src={v.logo} alt="" />}</div>
         <div className="p-title"><b>{v.title}</b> <span>{v.number}</span></div>
@@ -58,7 +58,7 @@ export function Paper({ inv }: { inv: Invoice }) {
         </tbody>
       </table>
       <div className="p-bottom">
-        <div className="p-qr">{v.qr ? <><Qr text={v.qr} /><span>{v.qrLabel}</span></> : <span className="p-muted">{v.paidNote}</span>}</div>
+        <div className="p-qr">{v.qr ? <><Qr text={v.qr} /><span>{v.qrLabel}</span></> : <span className="p-muted">{v.paidNote}</span>}{stamp}</div>
         <div className="p-sum">
           {v.sums.map(([k, val]) => <div key={k} className="p-sumrow"><span>{k}</span><span>{val}</span></div>)}
           <div className="p-total"><span>{v.totalLabel}</span><b>{v.total}</b></div>
@@ -71,7 +71,7 @@ export function Paper({ inv }: { inv: Invoice }) {
 }
 
 /** Papír zmenšený na šířku místa, které má k dispozici. */
-export function PaperFit({ inv, max = 1 }: { inv: Invoice; max?: number }) {
+export function PaperFit({ inv, max = 1, stamp }: { inv: Invoice; max?: number; stamp?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0);
   useEffect(() => {
@@ -85,7 +85,7 @@ export function PaperFit({ inv, max = 1 }: { inv: Invoice; max?: number }) {
   }, [max]);
   return (
     <div ref={ref} className="paper-fit" style={{ height: scale ? 1123 * scale : undefined }}>
-      {scale > 0 && <div style={{ width: 794, transform: `scale(${scale})`, transformOrigin: "top left" }}><Paper inv={inv} /></div>}
+      {scale > 0 && <div style={{ width: 794, transform: `scale(${scale})`, transformOrigin: "top left" }}><Paper inv={inv} stamp={stamp} /></div>}
     </div>
   );
 }

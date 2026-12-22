@@ -2,8 +2,8 @@ import { useMemo, useState } from "react";
 import type { Contact } from "../lib/types";
 import { newContact, update, useDb } from "../lib/store";
 import { avgPayDays, invTotals, viewStatus, years } from "../lib/calc";
-import { aresByIco, viesCheck } from "../lib/lookup";
-import { fmtDate, money, round2, yearOf } from "../lib/format";
+import { aresByIco, contactFields, viesCheck } from "../lib/lookup";
+import { count, csvRow, fmtDate, money, plural, round2, yearOf } from "../lib/format";
 import { backend } from "../lib/backend";
 import { Avatar, Button, Confirm, Empty, Field, Icon, Input, Modal, Money, Page, Select, StatusBadge, Switch, Textarea, useAction, useNav, useToast } from "../ui";
 
@@ -43,17 +43,16 @@ export default function Contacts() {
     const text = (await backend.readText(file)) || "";
     const lines = text.replace(/^\ufeff/, "").split(/\r?\n/).filter(Boolean);
     const sepCh = (lines[0] || "").includes(";") ? ";" : ",";
-    const parse = (l: string) => l.split(sepCh).map((x) => x.replace(/^"|"$/g, "").replace(/""/g, '"').trim());
     let n = 0;
     update((d) => {
       for (const l of lines.slice(1)) {
-        const [name, ico, dic, street, city, zip, country, email, phone] = parse(l);
+        const [name, ico, dic, street, city, zip, country, email, phone] = csvRow(l, sepCh);
         if (!name || d.contacts.some((c) => (ico && c.ico === ico) || c.name === name)) continue;
         d.contacts.push({ ...newContact(), name, ico: ico || "", dic: dic || "", street: street || "", city: city || "", zip: zip || "", country: country || "Česká republika", email: email || "", phone: phone || "" });
         n++;
       }
     });
-    toast(`Načteno ${n} kontaktů`);
+    toast(n ? `${plural(n, "Načten", "Načteny", "Načteno")} ${count(n, "kontakt", "kontakty", "kontaktů")}` : "Žádný nový kontakt");
   };
 
   return (
@@ -112,7 +111,7 @@ export function ContactModal({ contact, onClose }: { contact: Contact; onClose: 
     <Modal wide title={isNew ? "Nový kontakt" : "Upravit kontakt"} onClose={onClose} footer={<><Button onClick={onClose}>Zrušit</Button><Button variant="primary" disabled={!c.name.trim()} onClick={save}>Uložit</Button></>}>
       <div className="row" style={{ alignItems: "flex-end" }}>
         <Field label="IČO" className="grow"><Input value={c.ico} onChange={set("ico")} autoFocus={isNew} /></Field>
-        <Button icon="search" loading={busy === "ares"} disabled={busy === "ares" || c.ico.length < 6} onClick={() => run("ares", async () => { const a = await aresByIco(c.ico); if (!a) throw new Error("Tohle IČO v ARES není."); setC({ ...c, ...a }); })}>Načíst z ARES</Button>
+        <Button icon="search" loading={busy === "ares"} disabled={busy === "ares" || c.ico.length < 6} onClick={() => run("ares", async () => { const a = await aresByIco(c.ico); if (!a) throw new Error("Tohle IČO v ARES není."); setC({ ...c, ...contactFields(a) }); })}>Načíst z ARES</Button>
         <Field label="DIČ" className="grow"><Input value={c.dic} onChange={set("dic")} /></Field>
         <Button loading={busy === "vies"} disabled={busy === "vies" || c.dic.length < 4} onClick={() => run("vies", async () => { const r = await viesCheck(c.dic); setVies(r === null ? "VIES teď neodpovídá" : r.valid ? "DIČ je platné" : "DIČ ve VIES není"); })}>Ověřit ve VIES</Button>
       </div>
@@ -159,11 +158,11 @@ export function ContactDetail({ id }: { id: string }) {
       <Button icon="edit" onClick={() => setEdit(true)}>Upravit</Button>
       <Button variant="accent" icon="plus" onClick={() => nav({ page: "invoice-edit", id: null, from: { contact: c.id } })}>Vystavit fakturu</Button>
     </>}>
-      <div className="grid g4">
-        <div className="card stat"><div className="stat-label">Fakturováno celkem</div><div className="stat-value"><Money value={total} whole /></div><div className="stat-sub">{real.length} dokladů</div></div>
-        <div className="card stat"><div className="stat-label">Nezaplaceno</div><div className="stat-value"><Money value={open} whole /></div></div>
-        <div className="card stat"><div className="stat-label">Průměrná doba úhrady</div><div className="stat-value">{avg === null ? "—" : <>{avg} <small>dní</small></>}</div></div>
-        <div className="card stat"><div className="stat-label">Po letech</div><div className="col" style={{ gap: 2, marginTop: 8 }}>{perYear.length ? perYear.slice(0, 3).map((x) => <div key={x.y} className="row between small"><span className="muted">{x.y}</span><b className="num">{money(x.v, "CZK", { whole: true })}</b></div>) : <span className="muted small">Zatím nic</span>}</div></div>
+      <div className="card stats">
+        <div className="stat"><div className="stat-label">Fakturováno celkem</div><div className="stat-value"><Money value={total} whole /></div><div className="stat-sub">{count(real.length, "doklad", "doklady", "dokladů")}</div></div>
+        <div className="stat"><div className="stat-label">Nezaplaceno</div><div className="stat-value"><Money value={open} whole /></div></div>
+        <div className="stat"><div className="stat-label">Průměrná doba úhrady</div><div className="stat-value">{avg === null ? "—" : <>{avg} <small>{plural(avg, "den", "dny", "dní")}</small></>}</div></div>
+        <div className="stat"><div className="stat-label">Po letech</div><div className="col" style={{ gap: 2, marginTop: 8 }}>{perYear.length ? perYear.slice(0, 3).map((x) => <div key={x.y} className="row between small"><span className="muted">{x.y}</span><b className="num">{money(x.v, "CZK", { whole: true })}</b></div>) : <span className="muted small">Zatím nic</span>}</div></div>
       </div>
       <div className="grid" style={{ gridTemplateColumns: "300px minmax(0,1fr)" }}>
         <div className="card pad col selectable" style={{ gap: 8, alignSelf: "start" }}>

@@ -2,7 +2,7 @@ import type { Contact, Db, DocType, Invoice, Recurring } from "./types";
 import { backend, join } from "./backend";
 import { invTotals, nextInvoiceNumber, vsFromNumber } from "./calc";
 import { addDays, fmtDate, money, safeFileName, today, uid } from "./format";
-import { getDb, getState, log, newLine, snapshot, update } from "./store";
+import { getDb, getState, log, newLine, snapshot, track, update } from "./store";
 import { invoicePdfBase64 } from "./pdf";
 import { isdocXml } from "./isdoc";
 
@@ -38,7 +38,7 @@ export function duplicateOf(db: Db, src: Invoice, type: DocType = src.type): Inv
     ...d,
     client: structuredClone(src.client), contactId: src.contactId, currency: src.currency, exchangeRate: src.exchangeRate,
     language: src.language, lines: src.lines.map((l) => ({ ...l, id: uid() })), note: src.note, footerNote: src.footerNote,
-    tags: [...src.tags], bankAccountId: src.bankAccountId, paymentMethod: src.paymentMethod, orderNumber: src.orderNumber,
+    tags: [...src.tags], bankAccountId: src.bankAccountId, paymentMethod: src.paymentMethod, orderNumber: src.orderNumber, reverseCharge: src.reverseCharge,
   };
 }
 
@@ -47,6 +47,17 @@ export function creditNoteOf(db: Db, src: Invoice): Invoice {
   d.lines = d.lines.map((l) => ({ ...l, qty: -l.qty }));
   d.relatedId = src.id;
   return d;
+}
+
+/** Při vystavení faktury ze zálohy převezme úhrady a zálohovou fakturu uzavře. Koncept ji nechává být. */
+export function settleProforma(db: Db, inv: Invoice) {
+  const p = inv.type === "invoice" && inv.relatedId ? db.invoices.find((i) => i.id === inv.relatedId && i.type === "proforma" && i.status !== "cancelled") : null;
+  if (!p) return;
+  inv.payments = p.payments.map((x) => ({ ...x }));
+  for (const m of db.movements) if (m.matchedInvoiceId === p.id) m.matchedInvoiceId = inv.id;
+  p.payments = [];
+  p.status = "cancelled";
+  p.privateNote = `Vyúčtováno fakturou ${inv.number}. ${p.privateNote}`.trim();
 }
 
 /** Z uhrazené zálohové faktury vytvoří fakturu a převezme úhrady. */
@@ -72,7 +83,9 @@ export function invoiceDir(db: Db, inv: Invoice): string | null {
 }
 
 /** Vygeneruje PDF do složky příslušného roku a vrátí cestu. */
-export async function savePdf(id: string): Promise<string> {
+export const savePdf = (id: string): Promise<string> => track(() => writePdf(id));
+
+async function writePdf(id: string): Promise<string> {
   const db = getDb();
   const inv = db.invoices.find((i) => i.id === id);
   if (!inv) throw new Error("Faktura nenalezena.");
@@ -111,7 +124,9 @@ export const smtpReady = () => {
   return !!(s.host && s.fromEmail);
 };
 
-export async function sendInvoiceMail(id: string, kind: "invoice" | "reminder" | "thanks", override?: { to?: string; subject?: string; body?: string }) {
+export const sendInvoiceMail = (...args: Parameters<typeof sendMail>) => track(() => sendMail(...args));
+
+async function sendMail(id: string, kind: "invoice" | "reminder" | "thanks", override?: { to?: string; subject?: string; body?: string }) {
   const db = getDb();
   const inv = db.invoices.find((i) => i.id === id);
   if (!inv) throw new Error("Faktura nenalezena.");

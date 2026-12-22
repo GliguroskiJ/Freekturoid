@@ -1,15 +1,16 @@
 import { useMemo, useState } from "react";
 import { update, useDb } from "../lib/store";
-import { bandLimit, monthlyPayment, pausalState, PAUSAL_MAX, vatState, VAT_LIMIT_IMMEDIATE } from "../lib/pausal";
+import { bandLimit, monthlyPayment, pausalState, PAUSAL_MAX } from "../lib/pausal";
+import { hasDeadlines } from "../lib/taxes";
 import { incomeIssued, incomePaid, years } from "../lib/calc";
 import { money } from "../lib/format";
 import { Bar, Icon, Money, Page, Select, Setting, Switch } from "../ui";
+import { Deadlines, VatCard } from "../ui/tax";
 
 export default function Taxes() {
   const db = useDb();
   const [year, setYear] = useState(new Date().getFullYear());
   const ps = useMemo(() => pausalState(db, year), [db, year]);
-  const vs = useMemo(() => vatState(db, year), [db, year]);
   const p = db.pausal;
   const kc = (n: number) => money(n, "CZK", { whole: true });
   const setP = (patch: Partial<typeof p>) => update((d) => { Object.assign(d.pausal, patch); });
@@ -82,20 +83,14 @@ export default function Taxes() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-head"><h2>Hranice obratu pro DPH</h2><span className={`badge ${vs.level === "ok" ? "paid" : vs.level === "watch" ? "open" : "overdue"}`}><i className="dot" />{Math.round(vs.ratio * 100)} %</span></div>
-        <div className="card-body col" style={{ gap: 12 }}>
-          <div className="row between"><div><span className="stat-value" style={{ fontSize: 24 }}><Money value={vs.turnover} whole /></span> <span className="muted">z {kc(vs.limit)} za kalendářní rok</span></div></div>
-          <Bar ratio={vs.ratio} level={vs.level === "ok" ? "ok" : vs.level === "watch" ? "watch" : "over"} thick />
-          <div className="muted small">
-            {vs.immediate
-              ? `Obrat přesáhl ${kc(VAT_LIMIT_IMMEDIATE)}. Plátcem DPH se stáváš hned následující den.`
-              : vs.level === "over"
-                ? "Obrat přesáhl 2 000 000 Kč. Plátcem DPH se stáváš od 1. ledna následujícího roku, přihlášku je potřeba podat do 10 pracovních dnů."
-                : `Počítá se obrat vystavených faktur podle data plnění. Při překročení ${kc(VAT_LIMIT_IMMEDIATE)} vzniká plátcovství okamžitě.`}
-          </div>
+      <VatCard year={year} />
+
+      {hasDeadlines(db) && (
+        <div className="card">
+          <div className="card-head"><h2>Nejbližší termíny</h2></div>
+          <Deadlines limit={5} />
         </div>
-      </div>
+      )}
 
       <div className="card">
         <div className="card-head"><h2>Roky vedle sebe</h2></div>
